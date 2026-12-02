@@ -34,6 +34,12 @@ export async function ensureDocsDir(
   return dir;
 }
 
+export async function writeBrief(docsDir: string, role: string, input: string): Promise<string> {
+  const path = join(docsDir, `BRIEF-${slugify(role)}.md`);
+  await writeFile(path, input);
+  return path;
+}
+
 /** A file in the docs folder, and the subfolder it sits in. */
 export interface DocFile extends Doc {
   /** Relative to the docs folder, `/`-separated; "" for the top level. */

@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { WorkbenchMcp, WorkbenchTools } from "../src/mcp";
+import { AgentStart, WorkbenchMcp, WorkbenchTools } from "../src/mcp";
 import { InitiativeSpec } from "../src/model";
 import { tempDir } from "./helpers";
 
@@ -8,8 +8,20 @@ let mcp: WorkbenchMcp;
 let url: string;
 let auth: string;
 let created: InitiativeSpec[];
+let started: { initiative: string; agents: AgentStart[] }[];
 
 const tools: WorkbenchTools = {
+  start: async (initiative, agents) => {
+    started.push({ initiative, agents });
+    if (initiative === "Workbench") {
+      throw new Error("Agents of the Workbench cannot be started through MCP.");
+    }
+    return agents.map(({ role }) =>
+      role === "ghost"
+        ? { role, status: "error", error: 'No agent "ghost" in "x".' }
+        : { role, status: "created" },
+    );
+  },
   list: () => [{ name: "Workbench", worktreePath: "/repo", managed: false, base: true, docsDir: "/docs" }],
   create: async (spec) => {
     created.push(spec);
@@ -22,6 +34,7 @@ const tools: WorkbenchTools = {
 
 beforeEach(async () => {
   created = [];
+  started = [];
   mcp = await WorkbenchMcp.start(tools, tempDir());
   const config = JSON.parse(readFileSync(mcp.configPath, "utf8"));
   ({ url } = config.mcpServers.agentrus);
@@ -77,12 +90,42 @@ describe("MCP server", () => {
     expect(reply.result.serverInfo.name).toBe("agentrus");
   });
 
-  it("lists exactly the two tools", async () => {
+  it("lists exactly the three tools", async () => {
     const reply = await rpc("tools/list");
     expect(reply.result.tools.map((t: { name: string }) => t.name).sort()).toEqual([
       "create_initiative",
       "list_initiatives",
+      "start_agents",
     ]);
+  });
+
+  it("passes start_agents' arguments through and returns the per-agent results", async () => {
+    const reply = await call("start_agents", {
+      initiative: "x",
+      agents: [{ role: "architect", input: "hello" }, { role: "ghost" }],
+    });
+    expect(reply.result.isError).toBeUndefined();
+    expect(JSON.parse(reply.result.content[0].text)).toEqual([
+      { role: "architect", status: "created" },
+      { role: "ghost", status: "error", error: 'No agent "ghost" in "x".' },
+    ]);
+    expect(started).toEqual([
+      { initiative: "x", agents: [{ role: "architect", input: "hello" }, { role: "ghost" }] },
+    ]);
+  });
+
+  it("returns a whole-call start_agents error as isError", async () => {
+    const reply = await call("start_agents", { initiative: "Workbench", agents: [{ role: "dev" }] });
+    expect(reply.result).toEqual({
+      isError: true,
+      content: [{ type: "text", text: "Agents of the Workbench cannot be started through MCP." }],
+    });
+  });
+
+  it("rejects start_agents with no agents without calling the tool", async () => {
+    const reply = await call("start_agents", { initiative: "x", agents: [] });
+    expect(reply.error ?? reply.result?.isError).toBeTruthy();
+    expect(started).toEqual([]);
   });
 
   it("returns list_initiatives as JSON text", async () => {

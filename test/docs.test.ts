@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { archiveDocs, archiveRoot, docsDir, ensureDocsDir } from "../src/docs";
+import { archiveDocs, archiveRoot, docsDir, ensureDocsDir, writeBrief } from "../src/docs";
 import { Initiative } from "../src/model";
 import { Store } from "../src/store";
 import { fakeContext } from "./helpers";
@@ -51,5 +51,17 @@ describe("archiveDocs on the Workbench", () => {
 
     expect(await ensureDocsDir(context, workbench)).toBe(dir);
     expect(readdirSync(dir)).toEqual([]);
+  });
+});
+
+describe("writeBrief", () => {
+  it("writes the input to BRIEF-<slug of role>.md and overwrites an earlier one", async () => {
+    const { context, workbench } = setup();
+    const dir = await ensureDocsDir(context, workbench);
+
+    const path = await writeBrief(dir, "Data Wrangler", "first");
+    expect(path).toBe(join(dir, "BRIEF-data-wrangler.md"));
+    await writeBrief(dir, "Data Wrangler", "second");
+    expect(readFileSync(path, "utf8")).toBe("second");
   });
 });

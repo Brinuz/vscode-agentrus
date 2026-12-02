@@ -39,7 +39,7 @@ export function launchCommand(
   resume: boolean,
   docsDir: string,
   settingsPath: string,
-  mcpConfig?: string,
+  { mcpConfig, briefPath }: { mcpConfig?: string; briefPath?: string } = {},
 ): string {
   const name = quote(session);
   const mcp = mcpConfig ? ` --mcp-config ${quote(mcpConfig)}` : "";
@@ -52,7 +52,13 @@ export function launchCommand(
   //
   // The "--" is load-bearing: --add-dir is variadic and would otherwise
   // swallow the prompt as just another directory, silently.
-  const prompt = agent.skill ? ` -- ${quote(`/${agent.skill} docs-dir: ${docsDir}`)}` : "";
+  let prompt = "";
+  if (agent.skill) {
+    const brief = briefPath ? ` brief: ${briefPath}` : "";
+    prompt = ` -- ${quote(`/${agent.skill} docs-dir: ${docsDir}${brief}`)}`;
+  } else if (briefPath) {
+    prompt = ` -- ${quote(`Read your brief: ${briefPath}`)}`;
+  }
   if (!resume) {
     return `${claudeCommand} --name ${name} ${flags}${prompt}`;
   }

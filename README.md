@@ -40,6 +40,7 @@ Every repo has a **Workbench**, pinned above the initiatives. It has agents, doc
 - Workbench agents launch with an `agentrus` MCP server, served by this window on `127.0.0.1` behind a per-window token:
   - `list_initiatives`: name, branch, directory and docs folder of every initiative.
   - `create_initiative`: `name`, `where` (`repo`, `worktree` or `existing`), and optional `branch`, `baseRef`, `directory`. Same defaults and checks as **`+`**, without the questions; a directory inside the repo is refused. The new initiative appears in this window's sidebar straight away, and in other windows once they are reloaded.
+  - `start_agents`: `initiative` (a name from `list_initiatives`) and `agents: [{role, input?}]`. Each agent's `input` becomes `BRIEF-<role>.md` in the docs folder, and the agent's first message points at it. Returns one result per agent; an agent that is already running gets an error and its input is not delivered. In another window, an agent counts as running only once it has received a prompt. Refuses the Workbench.
 
 ## Agents
 

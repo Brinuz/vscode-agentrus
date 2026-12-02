@@ -20,9 +20,22 @@ export interface InitiativeSummary {
   docsDir: string;
 }
 
+export interface AgentStart {
+  role: string;
+  input?: string;
+}
+
+export interface AgentStarted {
+  role: string;
+  status: "created" | "resumed" | "error";
+  brief?: string;
+  error?: string;
+}
+
 export interface WorkbenchTools {
   list(): InitiativeSummary[];
   create(spec: InitiativeSpec): Promise<InitiativeSummary & { warnings: string[] }>;
+  start(initiative: string, agents: AgentStart[]): Promise<AgentStarted[]>;
 }
 
 /**
@@ -142,16 +155,38 @@ function mcpServer(tools: WorkbenchTools): McpServer {
           .describe("Absolute worktree directory (default: the configured worktree root + the branch). Must not be inside the repo."),
       },
     },
-    async (spec) => {
-      try {
-        return text(await tools.create(spec));
-      } catch (error) {
-        return { isError: true, content: [{ type: "text" as const, text: message(error) }] };
-      }
+    (spec) => textOrError(() => tools.create(spec)),
+  );
+
+  server.registerTool(
+    "start_agents",
+    {
+      description:
+        "Start agents of an existing Agent\"R\"Us initiative, each in its own terminal: a new conversation, or the agent's earlier one resumed. An agent can be given an input: it is written to BRIEF-<role>.md in the initiative's docs folder, and the agent's first message points at that file. Returns one result per agent; an agent that is already running gets an error and its input is not delivered. Running means its terminal is open in this window, or it has received a prompt in another window; an agent with no skill that was opened in another window and never prompted is not detected. Not for the Workbench.",
+      inputSchema: {
+        initiative: z.string().describe("The initiative's name, exactly as list_initiatives returns it."),
+        agents: z
+          .array(
+            z.object({
+              role: z.string().describe("The agent's role, e.g. architect, dev, reviewer, qa, orchestrator, generic, or a custom one."),
+              input: z.string().optional().describe("Initial instructions for the agent, delivered as its brief file."),
+            }),
+          )
+          .min(1),
+      },
     },
+    ({ initiative, agents }) => textOrError(() => tools.start(initiative, agents)),
   );
 
   return server;
+}
+
+async function textOrError(run: () => Promise<unknown>) {
+  try {
+    return text(await run());
+  } catch (error) {
+    return { isError: true, content: [{ type: "text" as const, text: message(error) }] };
+  }
 }
 
 function text(value: unknown): { content: { type: "text"; text: string }[] } {

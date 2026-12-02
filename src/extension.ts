@@ -28,12 +28,14 @@ import {
   listDocTree,
   MANIFEST,
   trashDocs,
+  writeBrief,
 } from "./docs";
 import {
   ensureHookSettings,
   ensureStatusDir,
   removeHookFiles,
   removeInitiativeHookFiles,
+  statusPath,
 } from "./hooks";
 import {
   canonical,
@@ -60,6 +62,7 @@ import { InitiativeSummary, WorkbenchMcp } from "./mcp";
 import { deleteDetached, Detached, detachWorktree } from "./removal";
 import { deleteSessions, launchCommand, sessionExists, sessionName } from "./sessions";
 import { Payload } from "./snapshot";
+import { startAgents } from "./start";
 import { ActivityMonitor } from "./status";
 import { defaultShells, Store } from "./store";
 import { Terminals } from "./terminals";
@@ -201,6 +204,22 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
             void vscode.window.showInformationMessage(`Workbench created initiative "${initiative.name}".`);
             return { ...summary(initiative), warnings };
           },
+          start: async (name, requests) => {
+            const results = await startAgents(
+              {
+                initiatives: store.all(),
+                isTerminalOpen: (initiative, agent) => terminals.isRunning(initiative, agentKey(agent)),
+                statusPath: (initiative, agent) => statusPath(context, initiative, agent),
+                writeBrief: async (initiative, role, input) =>
+                  writeBrief(await ensureDocsDir(context, initiative), role, input),
+                launch: launchAgent,
+              },
+              name,
+              requests,
+            );
+            view.refresh();
+            return results;
+          },
         },
         join(context.globalStorageUri.fsPath, "mcp"),
       );
@@ -316,13 +335,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   /** False when the user dismissed the skill prompt, i.e. nothing was opened. */
   const openAgent = async (initiative: Initiative, chosen: Agent): Promise<boolean> => {
-    const claudeCommand = vscode.workspace
-      .getConfiguration("agentrus")
-      .get<string>("claudeCommand", "claude");
-
-    // Claude refuses to --add-dir a directory that does not exist yet.
-    const docs = await ensureDocsDir(context, initiative);
-
     // An agent with no skill gets asked once, on its first launch — including
     // when the answer is "none", so it is never asked twice.
     if (!chosen.skill && !chosen.skillChosen) {
@@ -344,6 +356,25 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     // updateAgent mutates the stored agent in place, and the caller holds that
     // same object — but read it back rather than rely on that.
     const agent = store.find(initiative.id)?.agents.find((a) => a.role === chosen.role) ?? chosen;
+    await launchAgent(initiative, agent);
+    return true;
+  };
+
+  /**
+   * Never asks for a skill: an agent without one launches without one.
+   * Undefined when its terminal was already open, so nothing was sent.
+   */
+  const launchAgent = async (
+    initiative: Initiative,
+    agent: Agent,
+    briefPath?: string,
+  ): Promise<"created" | "resumed" | undefined> => {
+    const claudeCommand = vscode.workspace
+      .getConfiguration("agentrus")
+      .get<string>("claudeCommand", "claude");
+
+    // Claude refuses to --add-dir a directory that does not exist yet.
+    const docs = await ensureDocsDir(context, initiative);
 
     // Never resumed: every click is a new conversation under a new name.
     if (initiative.base) {
@@ -361,10 +392,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
           false,
           docs,
           instanceSettings,
-          mcp?.configPath,
+          { mcpConfig: mcp?.configPath },
         ),
       });
-      return true;
+      return "created";
     }
 
     // Rewritten on every launch, so an agent whose conversation predates the
@@ -383,15 +414,18 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       key: agentKey(agent),
       name,
       icon: agentIcon(agent),
-      command: launchCommand(claudeCommand, name, agent, resume, docs, settings),
+      command: launchCommand(claudeCommand, name, agent, resume, docs, settings, { briefPath }),
     });
+    if (!created) {
+      return undefined;
+    }
 
     // The conversation exists the moment we launch: from here on we resume it.
-    if (created && !started) {
+    if (!started) {
       await store.updateAgent(initiative.id, agent.role, { started: true });
       view.refresh();
     }
-    return true;
+    return resume ? "resumed" : "created";
   };
 
   /** Runs one of a hub's rows on whatever the hub was opened on. */
