@@ -686,7 +686,9 @@
     "vscode:prepublish": "npm run check-types && node esbuild.js --production",
     "build": "node esbuild.js",
     "watch": "node esbuild.js --watch",
-    "check-types": "tsc --noEmit && tsc --noEmit -p tsconfig.webview.json"
+    "check-types": "tsc --noEmit && tsc --noEmit -p tsconfig.webview.json && tsc -p tsconfig.test.json",
+    "test": "vitest run",
+    "test:watch": "vitest"
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
@@ -695,6 +697,7 @@
     "@vscode/codicons": "^0.0.46-24",
     "esbuild": "^0.28.2",
     "typescript": "^7.0.2",
+    "vitest": "^4.1.12",
     "zod": "^4.6.7"
   }
 }

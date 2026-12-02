@@ -182,6 +182,7 @@ Open a git repository, then the Agent"R"Us view in the activity bar.
 ```sh
 npm install
 npm run watch    # rebuild on change
+npm test         # unit tests (Vitest)
 ```
 
 Press `F5` for an Extension Development Host. To install a build:

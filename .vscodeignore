@@ -11,3 +11,6 @@ tsconfig.webview.json
 .gitignore
 scripts/**
 docs/**
+test/**
+vitest.config.mts
+tsconfig.test.json
