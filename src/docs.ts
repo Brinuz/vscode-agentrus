@@ -1,5 +1,5 @@
 import { mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import * as vscode from "vscode";
 import { Doc, Initiative } from "./model";
 import { sessionName } from "./sessions";
@@ -15,7 +15,14 @@ import { slugify } from "./util";
  * and write the docs despite them living outside the working tree.
  */
 export function docsDir(context: vscode.ExtensionContext, initiative: Initiative): string {
-  return join(context.globalStorageUri.fsPath, "docs", slugify(initiative.name));
+  return join(context.globalStorageUri.fsPath, "docs", docsSlug(initiative));
+}
+
+/** Every repo has a Workbench by the same name, so its folder carries the repo too. */
+function docsSlug(initiative: Initiative): string {
+  return initiative.base
+    ? `workbench-${slugify(basename(initiative.worktreePath))}-${initiative.id.slice(0, 8)}`
+    : slugify(initiative.name);
 }
 
 export async function ensureDocsDir(
@@ -147,7 +154,7 @@ export async function archiveDocs(
 ): Promise<void> {
   const root = await ensureArchiveRoot(context);
   const now = new Date();
-  const base = `${slugify(initiative.name)}-${localDate(now)}`;
+  const base = `${docsSlug(initiative)}-${localDate(now)}`;
   let folder = base;
   for (let n = 2; await exists(join(root, folder)); n++) {
     folder = `${base}-${n}`;
@@ -177,7 +184,7 @@ function manifest(initiative: Initiative, head: string | undefined, archived: Da
   };
   const agents = initiative.agents.map(
     (agent) =>
-      `- ${agent.role}: model ${agent.model}, skill ${agent.skill ?? "none"}, session \`${sessionName(initiative, agent)}\``,
+      `- ${agent.role}: model ${agent.model}, skill ${agent.skill ?? "none"}, ${initiative.base ? "a fresh session every launch" : `session \`${sessionName(initiative, agent)}\``}`,
   );
   const linked = initiative.docs.map((doc) => `- ${doc.name}: ${doc.path}`);
   return [

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { isAbsolute, join } from "node:path";
 import * as vscode from "vscode";
 import { Agent, DEFAULT_AGENTS, Doc, Initiative, Role, Shell } from "./model";
@@ -64,6 +64,33 @@ export class Store {
       void this.flush();
       void context.globalState.update(this.orderKey, true);
     }
+
+    if (root !== undefined) {
+      this.pinWorkbench(root);
+    }
+  }
+
+  /** Exactly one Workbench, always first. */
+  private pinWorkbench(root: string): void {
+    // The id is derived from the root rather than random: windows of one repo
+    // starting together each create it, and must agree on its id (docs, hooks).
+    const id = createHash("sha256").update(root).digest("hex").slice(0, 32);
+    const base = this.initiatives.find((i) => i.base) ?? {
+      ...newInitiative(id, "Workbench", root, undefined, false),
+      base: true as const,
+    };
+    const pinned = [base, ...this.initiatives.filter((i) => !i.base)];
+    const changed =
+      pinned.length !== this.initiatives.length ||
+      pinned.some((initiative, index) => initiative !== this.initiatives[index]);
+    if (changed) {
+      this.initiatives = pinned;
+      void this.flush();
+    }
+  }
+
+  private firstMovable(): number {
+    return this.initiatives[0]?.base ? 1 : 0;
   }
 
   all(): Initiative[] {
@@ -80,30 +107,14 @@ export class Store {
     branch: string | undefined,
     managed: boolean,
   ): Promise<Initiative> {
-    const initiative: Initiative = {
-      id: randomUUID(),
-      name,
-      branch,
-      worktreePath,
-      managed,
-      createdAt: Date.now(),
-      agents: DEFAULT_AGENTS.map((role) => ({
-        role,
-        model: defaultModel(role),
-        skill: defaultSkill(role),
-        started: false,
-        generation: 1,
-      })),
-      shells: defaultShells().map((shellName) => ({ id: randomUUID(), name: shellName })),
-      docs: [],
-    };
+    const initiative = newInitiative(randomUUID(), name, worktreePath, branch, managed);
     this.initiatives.push(initiative);
     await this.flush();
     return initiative;
   }
 
   async remove(id: string): Promise<void> {
-    this.initiatives = this.initiatives.filter((i) => i.id !== id);
+    this.initiatives = this.initiatives.filter((i) => i.id !== id || i.base);
     await this.flush();
   }
 
@@ -113,10 +124,10 @@ export class Store {
    */
   async moveInitiative(id: string, delta: number): Promise<boolean> {
     const from = this.initiatives.findIndex((i) => i.id === id);
-    if (from === -1) {
+    if (from < this.firstMovable()) {
       return false;
     }
-    const to = Math.min(Math.max(from + delta, 0), this.initiatives.length - 1);
+    const to = Math.min(Math.max(from + delta, this.firstMovable()), this.initiatives.length - 1);
     if (to === from) {
       return false;
     }
@@ -132,13 +143,14 @@ export class Store {
       return false;
     }
     const from = this.initiatives.findIndex((i) => i.id === draggedId);
-    if (from === -1) {
+    if (from < this.firstMovable()) {
       return false;
     }
     const [moved] = this.initiatives.splice(from, 1);
     // Dropped past the last row: the target is gone, so it goes to the end.
     const target = targetId ? this.initiatives.findIndex((i) => i.id === targetId) : -1;
-    this.initiatives.splice(target === -1 ? this.initiatives.length : target, 0, moved);
+    const at = target === -1 ? this.initiatives.length : Math.max(target, this.firstMovable());
+    this.initiatives.splice(at, 0, moved);
     await this.flush();
     return true;
   }
@@ -267,6 +279,32 @@ export class Store {
       await this.context.globalState.update(this.key, this.initiatives);
     }
   }
+}
+
+function newInitiative(
+  id: string,
+  name: string,
+  worktreePath: string,
+  branch: string | undefined,
+  managed: boolean,
+): Initiative {
+  return {
+    id,
+    name,
+    branch,
+    worktreePath,
+    managed,
+    createdAt: Date.now(),
+    agents: DEFAULT_AGENTS.map((role) => ({
+      role,
+      model: defaultModel(role),
+      skill: defaultSkill(role),
+      started: false,
+      generation: 1,
+    })),
+    shells: defaultShells().map((shellName) => ({ id: randomUUID(), name: shellName })),
+    docs: [],
+  };
 }
 
 /**

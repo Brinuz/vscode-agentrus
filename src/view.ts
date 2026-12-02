@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
 import { DocTree } from "./docs";
+import { Instances } from "./instances";
 import { agentIcon, agentKey, Initiative, shellKey } from "./model";
 import { DocCard, InitiativeCard, Message, Snapshot } from "./snapshot";
 import { ActivityMonitor } from "./status";
@@ -22,6 +23,7 @@ export class InitiativesViewProvider implements vscode.WebviewViewProvider {
     private readonly extensionUri: vscode.Uri,
     private readonly store: Store,
     private readonly terminals: Terminals,
+    private readonly instances: Instances,
     /** Files and subfolders currently in the initiative's docs folder. */
     private readonly docTree: (initiative: Initiative) => Promise<DocTree>,
     private readonly activity: ActivityMonitor,
@@ -30,6 +32,7 @@ export class InitiativesViewProvider implements vscode.WebviewViewProvider {
      * matching a worktree means canonicalizing paths, which is asynchronous.
      */
     private readonly currentId: () => string | undefined,
+    private readonly workbenchBranch: () => string | undefined,
     private readonly hasRepo: boolean,
   ) {}
 
@@ -87,9 +90,10 @@ export class InitiativesViewProvider implements vscode.WebviewViewProvider {
     return {
       id: initiative.id,
       name: initiative.name,
-      branch: initiative.branch,
+      branch: initiative.base ? this.workbenchBranch() : initiative.branch,
       worktreePath: initiative.worktreePath,
       managed: initiative.managed ?? true,
+      base: initiative.base ?? false,
       agents: initiative.agents.map((agent) => ({
         role: agent.role,
         model: agent.model,
@@ -99,6 +103,11 @@ export class InitiativesViewProvider implements vscode.WebviewViewProvider {
         started: agent.started ?? false,
         running: this.terminals.isRunning(initiative, agentKey(agent)),
         activity: this.activity.get(initiative, agent),
+        instances: this.instances.list(initiative.id, agent.role).map((instance) => ({
+          id: instance.id,
+          name: instance.sessionName,
+          activity: this.activity.getInstance(instance),
+        })),
       })),
       docs: this.docs(initiative, tree),
       docFolders: tree.folders.map(({ rel, name, path }) => ({ rel, name, path })),

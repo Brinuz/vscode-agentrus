@@ -41,9 +41,12 @@ import {
   agentKey,
   Doc,
   Initiative,
+  InitiativeSpec,
   Shell,
   shellKey,
 } from "./model";
+import { Instance, Instances, newInstance } from "./instances";
+import { InitiativeSummary, WorkbenchMcp } from "./mcp";
 import { deleteDetached, Detached, detachWorktree } from "./removal";
 import { seedWorktree } from "./seed";
 import { deleteSessions, launchCommand, sessionExists, sessionName } from "./sessions";
@@ -60,9 +63,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const root = await findRepoRoot();
   const store = new Store(context, root);
   const terminals = new Terminals();
+  // Subscribes to terminal changes before anything else does, so a closed
+  // Workbench agent is forgotten before the view redraws.
+  const instances = new Instances(context, store, terminals);
   // Before the monitor, which starts watching this folder the moment it exists.
   await ensureStatusDir(context);
-  const activity = new ActivityMonitor(context, store, terminals);
+  const activity = new ActivityMonitor(context, store, terminals, instances);
 
   // The initiative this window is open on. Resolved asynchronously (matching a
   // worktree means canonicalizing paths) and handed to the tree as a plain id.
@@ -76,20 +82,34 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     // The open FOLDER, not the main repo root: in a worktree window those
     // differ, and it is the worktree that should be expanded.
     const open = await canonical(folder.uri.fsPath);
+    // The Workbench shares the repo root with any "Work in this repo"
+    // initiative, and being first it would always win the match.
     const paths = await Promise.all(
-      store.all().map(async (i) => ({ id: i.id, path: await canonical(i.worktreePath) })),
+      store
+        .all()
+        .filter((i) => !i.base)
+        .map(async (i) => ({ id: i.id, path: await canonical(i.worktreePath) })),
     );
     currentId = paths.find((entry) => entry.path === open)?.id;
   };
   await resolveCurrent();
 
+  // Whatever is checked out in the repo root right now, so not stored.
+  let workbenchBranch: string | undefined;
+  const resolveWorkbenchBranch = async (): Promise<void> => {
+    workbenchBranch = root ? await currentRef(root).catch(() => undefined) : undefined;
+  };
+  await resolveWorkbenchBranch();
+
   const view = new InitiativesViewProvider(
     context.extensionUri,
     store,
     terminals,
+    instances,
     (initiative) => listDocTree(context, initiative),
     activity,
     () => currentId,
+    () => workbenchBranch,
     root !== undefined,
   );
 
@@ -101,6 +121,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   context.subscriptions.push(
     terminals,
+    instances,
     activity,
     terminals.onDidChange(() => {
       // Terminals coming and going is also what starts and stops polling.
@@ -119,12 +140,67 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     docsWatcher.onDidDelete(() => view.refresh()),
   );
 
+  // Reconnected terminals may be there already or still on their way in, so
+  // both. Terminals this window opens itself are already tracked and skipped.
+  const workbench = store.all().find((i) => i.base);
+  // An adopted session waiting on a permission prompt fires no further hook,
+  // so its status file has to be read now rather than on the next event.
+  if (workbench) {
+    let adopted = false;
+    for (const terminal of vscode.window.terminals) {
+      adopted = instances.adopt(workbench, terminal) || adopted;
+    }
+    if (adopted) {
+      void activity.readHooks();
+    }
+    context.subscriptions.push(
+      vscode.window.onDidOpenTerminal((terminal) => {
+        if (instances.adopt(workbench, terminal)) {
+          void activity.readHooks();
+        }
+      }),
+    );
+  }
+
   await vscode.commands.executeCommand("setContext", "agentrus.hasRepo", root !== undefined);
 
   if (root) {
     await store.reconcile(root);
     await resolveCurrent();
     view.refresh();
+  }
+
+  const summary = (initiative: Initiative): InitiativeSummary => ({
+    name: initiative.name,
+    branch: initiative.base ? workbenchBranch : initiative.branch,
+    worktreePath: initiative.worktreePath,
+    managed: initiative.managed ?? true,
+    base: initiative.base ?? false,
+    docsDir: docsDir(context, initiative),
+  });
+
+  let mcp: WorkbenchMcp | undefined;
+  if (root) {
+    try {
+      mcp = await WorkbenchMcp.start(
+        {
+          list: () => store.all().map(summary),
+          create: async (spec) => {
+            const { initiative, warnings } = await createFromSpec(root, store, spec);
+            await resolveCurrent();
+            view.refresh();
+            void vscode.window.showInformationMessage(`Workbench created initiative "${initiative.name}".`);
+            return { ...summary(initiative), warnings };
+          },
+        },
+        join(context.globalStorageUri.fsPath, "mcp"),
+      );
+      context.subscriptions.push(mcp);
+    } catch (error) {
+      vscode.window.showErrorMessage(
+        `Workbench agents will launch without the agentrus MCP server: ${message(error)}`,
+      );
+    }
   }
 
   /**
@@ -163,6 +239,21 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       return undefined;
     }
     return { initiative, shell };
+  };
+
+  const instanceOf = (
+    payload: Payload,
+  ): { initiative: Initiative; instance: Instance } | undefined => {
+    const initiative = initiativeOf(payload);
+    if (!initiative) {
+      return undefined;
+    }
+    const instance = payload.instanceId ? instances.find(initiative.id, payload.instanceId) : undefined;
+    if (!instance || !terminals.isRunning(initiative, instance.key)) {
+      view.refresh();
+      return undefined;
+    }
+    return { initiative, instance };
   };
 
   /**
@@ -223,10 +314,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     // Claude refuses to --add-dir a directory that does not exist yet.
     const docs = await ensureDocsDir(context, initiative);
 
-    // Rewritten on every launch, so an agent whose conversation predates the
-    // status hooks starts reporting as soon as it is next opened.
-    const settings = await ensureHookSettings(context, initiative, chosen);
-
     // An agent with no skill gets asked once, on its first launch — including
     // when the answer is "none", so it is never asked twice.
     if (!chosen.skill && !chosen.skillChosen) {
@@ -249,6 +336,32 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     // same object — but read it back rather than rely on that.
     const agent = store.find(initiative.id)?.agents.find((a) => a.role === chosen.role) ?? chosen;
 
+    // Never resumed: every click is a new conversation under a new name.
+    if (initiative.base) {
+      const instance = newInstance(initiative, agent);
+      const instanceSettings = await ensureHookSettings(context, initiative, agent, instance.id);
+      instances.add(instance);
+      terminals.open(initiative, {
+        key: instance.key,
+        name: instance.sessionName,
+        icon: agentIcon(agent),
+        command: launchCommand(
+          claudeCommand,
+          instance.sessionName,
+          agent,
+          false,
+          docs,
+          instanceSettings,
+          mcp?.configPath,
+        ),
+      });
+      return true;
+    }
+
+    // Rewritten on every launch, so an agent whose conversation predates the
+    // status hooks starts reporting as soon as it is next opened.
+    const settings = await ensureHookSettings(context, initiative, agent);
+
     // Disk is the source of truth for create-vs-resume: resuming a name with
     // no session behind it opens claude's picker and eats any queued prompt,
     // so the `started` flag alone (stale after a terminal closed before its
@@ -261,7 +374,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       key: agentKey(agent),
       name,
       icon: agentIcon(agent),
-      command: launchCommand(claudeCommand, initiative, agent, resume, docs, settings),
+      command: launchCommand(claudeCommand, name, agent, resume, docs, settings),
     });
 
     // The conversation exists the moment we launch: from here on we resume it.
@@ -290,6 +403,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         await store.reconcile(current);
       }
       await resolveCurrent();
+      await resolveWorkbenchBranch();
       view.refresh();
     }),
 
@@ -374,9 +488,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
           label: "$(empty-window) Open Worktree in New Window",
           command: "agentrus.openWorktreeWindow",
         },
-        { label: "$(arrow-up) Move Initiative Up", command: "agentrus.moveInitiativeUp" },
-        { label: "$(arrow-down) Move Initiative Down", command: "agentrus.moveInitiativeDown" },
-        { label: "$(trash) Remove Initiative", command: "agentrus.removeInitiative" },
+        ...(initiative.base
+          ? [{ label: "$(archive) Archive Workbench Docs", command: "agentrus.archiveWorkbenchDocs" }]
+          : [
+              { label: "$(arrow-up) Move Initiative Up", command: "agentrus.moveInitiativeUp" },
+              { label: "$(arrow-down) Move Initiative Down", command: "agentrus.moveInitiativeDown" },
+              { label: "$(trash) Remove Initiative", command: "agentrus.removeInitiative" },
+            ]),
       ]);
     }),
 
@@ -397,7 +515,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
           description: agent.skill ? `/${agent.skill}` : "none",
           command: "agentrus.changeSkill",
         },
-        { label: "$(debug-restart) Start Fresh Session", command: "agentrus.resetSession" },
+        ...(initiative.base
+          ? []
+          : [{ label: "$(debug-restart) Start Fresh Session", command: "agentrus.resetSession" }]),
         ...(agent.custom
           ? [{ label: "$(trash) Remove Agent", command: "agentrus.removeAgent" }]
           : []),
@@ -508,13 +628,17 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         `Remove the ${agent.role} agent from "${initiative.name}"?`,
         {
           modal: true,
-          detail:
-            "Its terminal closes. The conversation's transcript is kept on disk, so adding an agent with this name again later resumes it rather than starting clean — use \"Start fresh session\" before removing if you want it gone for good.",
+          detail: initiative.base
+            ? "Its open sessions close."
+            : "Its terminal closes. The conversation's transcript is kept on disk, so adding an agent with this name again later resumes it rather than starting clean — use \"Start fresh session\" before removing if you want it gone for good.",
         },
         "Remove",
       );
       if (confirmed !== "Remove") {
         return;
+      }
+      for (const instance of instances.list(initiative.id, agent.role)) {
+        terminals.disposeKey(initiative, instance.key);
       }
       terminals.disposeKey(initiative, agentKey(agent));
       await removeHookFiles(context, initiative, agent);
@@ -524,7 +648,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
     vscode.commands.registerCommand("agentrus.resetSession", async (payload: Payload) => {
       const found = agentOf(payload);
-      if (!found) {
+      if (!found || found.initiative.base) {
         return;
       }
       const { initiative, agent } = found;
@@ -552,6 +676,20 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       }
       await store.updateAgent(initiative.id, agent.role, { started: false });
       view.refresh();
+    }),
+
+    vscode.commands.registerCommand("agentrus.revealInstance", (payload: Payload) => {
+      const found = instanceOf(payload);
+      if (found) {
+        terminals.show(found.initiative, found.instance.key);
+      }
+    }),
+
+    vscode.commands.registerCommand("agentrus.closeInstance", (payload: Payload) => {
+      const found = instanceOf(payload);
+      if (found) {
+        terminals.disposeKey(found.initiative, found.instance.key);
+      }
     }),
 
     vscode.commands.registerCommand("agentrus.newShell", async (payload: Payload) => {
@@ -810,7 +948,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
     vscode.commands.registerCommand("agentrus.removeInitiative", async (payload: Payload) => {
       const initiative = initiativeOf(payload);
-      if (!initiative) {
+      if (!initiative || initiative.base) {
         return;
       }
       // A second run against the same worktree would trip over the first.
@@ -839,7 +977,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       const picked = await vscode.window.showQuickPick(
         store
           .all()
-          .filter((i) => !removing.has(i.id))
+          .filter((i) => !i.base && !removing.has(i.id))
           .map((initiative) => ({
             label: initiative.name,
             description: initiative.managed ? initiative.branch : "no worktree of its own",
@@ -874,6 +1012,42 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
           removing.delete(initiative.id);
         }
       }
+    }),
+
+    // Running Workbench agents keep going: only the folder moves, and an empty
+    // one takes its place for them to keep writing into.
+    vscode.commands.registerCommand("agentrus.archiveWorkbenchDocs", async (payload: Payload) => {
+      const initiative = initiativeOf(payload);
+      if (!initiative?.base) {
+        return;
+      }
+      const confirmed = await vscode.window.showWarningMessage(
+        "Move Workbench's docs to the archive?",
+        {
+          modal: true,
+          detail: `The docs folder moves to ${archiveRoot(context)} and an empty one replaces it. Running Workbench agents are not touched.`,
+        },
+        "Archive docs",
+      );
+      if (confirmed !== "Archive docs") {
+        return;
+      }
+      // The Workbench stores no branch: the manifest gets what its header shows.
+      const branch = await currentRef(initiative.worktreePath).catch(() => undefined);
+      const head = await headSha(initiative.worktreePath).catch(() => undefined);
+      try {
+        await archiveDocs(context, { ...initiative, branch }, head);
+        await ensureDocsDir(context, initiative);
+      } catch (error) {
+        vscode.window.showErrorMessage(`Could not archive the Workbench docs: ${message(error)}`);
+        view.refresh();
+        return;
+      }
+      // Recorded in the manifest, so they go with the folder.
+      for (const doc of [...initiative.docs]) {
+        await store.removeDoc(initiative.id, doc.id);
+      }
+      view.refresh();
     }),
   );
 }
@@ -1197,25 +1371,12 @@ function invalidBranch(value: string): string | undefined {
 }
 
 async function createInitiative(root: string, store: Store, view: InitiativesViewProvider): Promise<void> {
-  // Two initiatives whose names slugify the same would share a docs folder
-  // (docs.ts) and produce the same session names (sessions.ts) — each one's
-  // agents writing into the other's notes. Caught here, at the only moment the
-  // clash can be introduced.
-  const takenSlugs = new Map(store.all().map((i) => [slugify(i.name), i.name]));
+  const existing = store.all();
   const name = await vscode.window.showInputBox({
     title: "New initiative",
     prompt: "Name this initiative — it gets an orchestrator, an architect, a dev, a reviewer, a QA and a generic agent.",
     placeHolder: "Auth revamp",
-    validateInput: (value) => {
-      const slug = slugify(value);
-      if (!slug) {
-        return "Give it a name with some letters or digits.";
-      }
-      const clash = takenSlugs.get(slug);
-      return clash
-        ? `"${clash}" already uses the docs folder "${slug}" — pick a name that differs by more than punctuation.`
-        : undefined;
-    },
+    validateInput: (value) => invalidName(value, existing),
   });
   if (!name) {
     return;
@@ -1293,48 +1454,191 @@ async function createInitiative(root: string, store: Store, view: InitiativesVie
   }
   const settled = plan;
 
-  let created: string;
+  let created: Created;
   try {
     created = await vscode.window.withProgress(
       { location: vscode.ProgressLocation.Notification, title: `Creating worktree for "${name}"…` },
-      () =>
-        addWorktree(
-          root,
-          settled.directory,
-          settled.branch,
-          settled.baseRef ?? settled.branch,
-          settled.track,
-        ),
+      () => createFromPlan(root, store, name, settled),
     );
   } catch (error) {
-    vscode.window.showErrorMessage(`Could not create the worktree: ${message(error)}`);
+    vscode.window.showErrorMessage(message(error));
     return;
   }
-
-  // Untracked config (.env and friends) does not travel with `git worktree
-  // add`; carry over whatever the user listed.
-  const copies = config.get<string[]>("copyToWorktree", []);
-  const failures = await seedWorktree(root, created, copies);
-  if (failures.length > 0) {
-    vscode.window.showWarningMessage(
-      `Worktree created, but some files were not copied — ${failures.join("; ")}`,
-    );
+  for (const warning of created.warnings) {
+    vscode.window.showWarningMessage(warning);
   }
-
-  await store.add(name, created, settled.branch, true);
   view.refresh();
+  const createdAt = created.initiative.worktreePath;
 
   // The worktree is where the work happens; most of the time the next step is
   // to look at it. Same move as "Open worktree in this window": the window
   // reloads onto it, and the initiative comes up expanded there.
   const open = await vscode.window.showInformationMessage(
-    `"${name}" is ready at ${created}. Open it in this window?`,
+    `"${name}" is ready at ${createdAt}. Open it in this window?`,
     "Open in this window",
   );
   if (open) {
-    await vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.file(created), {
+    await vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.file(createdAt), {
       forceNewWindow: false,
     });
+  }
+}
+
+/**
+ * Two initiatives whose names slugify the same would share a docs folder
+ * (docs.ts) and produce the same session names (sessions.ts) — each one's
+ * agents writing into the other's notes. Caught at creation, the only moment
+ * the clash can be introduced. The Workbench is in the list, so no initiative
+ * can be named after it.
+ */
+function invalidName(value: string, initiatives: Initiative[]): string | undefined {
+  const slug = slugify(value);
+  if (!slug) {
+    return "Give it a name with some letters or digits.";
+  }
+  const clash = initiatives.find((i) => slugify(i.name) === slug);
+  return clash
+    ? `"${clash.name}" already uses the docs folder "${slug}" — pick a name that differs by more than punctuation.`
+    : undefined;
+}
+
+interface Created {
+  initiative: Initiative;
+  warnings: string[];
+}
+
+/** What the UI does once the worktree plan is settled. */
+async function createFromPlan(
+  root: string,
+  store: Store,
+  name: string,
+  plan: WorktreePlan,
+): Promise<Created> {
+  let created: string;
+  try {
+    created = await addWorktree(
+      root,
+      plan.directory,
+      plan.branch,
+      plan.baseRef ?? plan.branch,
+      plan.track,
+    );
+  } catch (error) {
+    throw new Error(`Could not create the worktree: ${message(error)}`);
+  }
+
+  // Untracked config (.env and friends) does not travel with `git worktree
+  // add`; carry over whatever the user listed.
+  const copies = vscode.workspace.getConfiguration("agentrus").get<string[]>("copyToWorktree", []);
+  const failures = await seedWorktree(root, created, copies);
+  const warnings =
+    failures.length > 0
+      ? [`Worktree created, but some files were not copied — ${failures.join("; ")}`]
+      : [];
+  return { initiative: await store.add(name, created, plan.branch, true), warnings };
+}
+
+/** The MCP tool's way in: no prompts, so refusals throw the UI's own wording. */
+async function createFromSpec(root: string, store: Store, spec: InitiativeSpec): Promise<Created> {
+  const name = spec.name.trim();
+  const nameProblem = invalidName(name, store.all());
+  if (nameProblem) {
+    throw new Error(nameProblem);
+  }
+  if (spec.where === "repo") {
+    return { initiative: await store.add(name, root, await currentRef(root), false), warnings: [] };
+  }
+  return createFromPlan(root, store, name, await planFromSpec(root, spec, name));
+}
+
+/**
+ * Fills in what the spec leaves out the way the UI proposes it, and refuses
+ * what the UI would warn about: a directory inside the repo included, since
+ * an MCP caller has nobody to ask "use it anyway".
+ */
+async function planFromSpec(root: string, spec: InitiativeSpec, name: string): Promise<WorktreePlan> {
+  const config = vscode.workspace.getConfiguration("agentrus");
+  const parent = worktreeRoot(root, config.get<string>("worktreeRoot", ""));
+  const plan =
+    spec.where === "worktree"
+      ? await newBranchPlan(
+          root,
+          spec,
+          `${config.get<string>("branchPrefix", "initiative/")}${slugify(name)}`,
+          parent,
+        )
+      : await existingBranchPlan(root, spec, parent);
+
+  const branchProblem = invalidBranch(plan.branch);
+  if (branchProblem) {
+    throw new Error(branchProblem);
+  }
+  if (!isAbsolute(plan.directory)) {
+    throw new Error("Needs an absolute path.");
+  }
+  if (await isNonEmptyDir(plan.directory)) {
+    throw new Error(`${plan.directory} already exists and is not empty.`);
+  }
+  if (await isInside(root, plan.directory)) {
+    throw new Error(`${plan.directory} is inside the repository.`);
+  }
+  return plan;
+}
+
+/** The directory follows the branch, unless both are left out. */
+async function newBranchPlan(
+  root: string,
+  spec: InitiativeSpec,
+  defaultBranch: string,
+  parent: string,
+): Promise<WorktreePlan> {
+  const branch = spec.branch ?? defaultBranch;
+  await refuseTakenBranch(root, branch);
+  return {
+    branch,
+    directory: spec.directory ?? join(parent, slugify(spec.branch ?? spec.name)),
+    baseRef: spec.baseRef ?? (await currentRef(root)),
+  };
+}
+
+async function existingBranchPlan(
+  root: string,
+  spec: InitiativeSpec,
+  parent: string,
+): Promise<WorktreePlan> {
+  if (!spec.branch) {
+    throw new Error("Name the branch to check out.");
+  }
+  const local = (await listBranches(root)).some((branch) => branch.name === spec.branch);
+  if (local && spec.baseRef) {
+    throw new Error(
+      `"${spec.branch}" already exists locally, so it cannot be created to track "${spec.baseRef}".`,
+    );
+  }
+  if (local) {
+    await refuseTakenBranch(root, spec.branch);
+    return { branch: spec.branch, directory: spec.directory ?? join(parent, slugify(spec.branch)) };
+  }
+  const remotes = await listRemoteBranches(root);
+  const remoteRef = spec.baseRef ?? spec.branch;
+  if (!remotes.includes(remoteRef)) {
+    throw new Error(`No local or remote branch named "${remoteRef}".`);
+  }
+  const branch = spec.baseRef ? spec.branch : withoutRemote(spec.branch);
+  return {
+    branch,
+    directory: spec.directory ?? join(parent, slugify(branch)),
+    baseRef: remoteRef,
+    track: true,
+  };
+}
+
+async function refuseTakenBranch(root: string, name: string): Promise<void> {
+  const taken = (await listBranches(root)).find((branch) => branch.name === name)?.worktree;
+  if (taken) {
+    throw new Error(
+      `"${name}" is already checked out in another worktree — git allows only one at a time.`,
+    );
   }
 }
 

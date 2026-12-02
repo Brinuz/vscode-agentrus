@@ -18,6 +18,7 @@ export interface InitiativeCard {
   branch?: string;
   worktreePath: string;
   managed: boolean;
+  base: boolean;
   agents: AgentCard[];
   docs: DocCard[];
   /** Subfolders of the docs folder, parents before their children. */
@@ -33,6 +34,14 @@ export interface AgentCard {
   custom: boolean;
   started: boolean;
   running: boolean;
+  activity?: Activity;
+  /** Live Workbench sessions of this role; always empty elsewhere. */
+  instances: InstanceCard[];
+}
+
+export interface InstanceCard {
+  id: string;
+  name: string;
   activity?: Activity;
 }
 
@@ -72,6 +81,7 @@ export interface ShellCard {
 export interface Payload {
   initiativeId: string;
   role?: string;
+  instanceId?: string;
   shellId?: string;
   docPath?: string;
 }

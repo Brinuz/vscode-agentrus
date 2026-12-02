@@ -3,11 +3,13 @@ import type {
   DocCard,
   DocFolderCard,
   InitiativeCard,
+  InstanceCard,
   Message,
   Payload,
   ShellCard,
   Snapshot,
 } from "../snapshot";
+import type { Activity } from "../status";
 
 declare function acquireVsCodeApi(): {
   postMessage(message: Message): void;
@@ -72,7 +74,10 @@ function render(snapshot: Snapshot): void {
     );
     return;
   }
-  if (snapshot.initiatives.length === 0) {
+  for (const initiative of snapshot.initiatives) {
+    root.append(initiativeSection(initiative, initiative.id === snapshot.currentId));
+  }
+  if (snapshot.initiatives.every((initiative) => initiative.base)) {
     root.append(
       empty(
         "No initiatives yet. An initiative is a unit of work — in this repo or a git worktree of its own — with an orchestrator, an architect, a dev, a reviewer, a QA and a generic agent pinned to it.",
@@ -80,28 +85,30 @@ function render(snapshot: Snapshot): void {
         "agentrus.createInitiative",
       ),
     );
-    return;
-  }
-  for (const initiative of snapshot.initiatives) {
-    root.append(initiativeSection(initiative, initiative.id === snapshot.currentId));
   }
 }
 
 function initiativeSection(initiative: InitiativeCard, current: boolean): HTMLElement {
   const section = el("section", "initiative");
-  // Dropping anywhere inside an initiative means "put it here" — the user
-  // should not have to hit the header card exactly.
-  section.addEventListener("dragover", (event) => {
-    if (allowDrop(event)) {
-      section.classList.add("drop-target");
-    }
-  });
-  section.addEventListener("dragleave", () => section.classList.remove("drop-target"));
-  section.addEventListener("drop", (event) => {
-    section.classList.remove("drop-target");
-    event.stopPropagation();
-    drop(event, initiative.id);
-  });
+  if (initiative.base) {
+    // Not a drop target, and not letting the body's handler take the drop
+    // either: that would send the dragged initiative to the end.
+    section.addEventListener("dragover", (event) => event.stopPropagation());
+  } else {
+    // Dropping anywhere inside an initiative means "put it here" — the user
+    // should not have to hit the header card exactly.
+    section.addEventListener("dragover", (event) => {
+      if (allowDrop(event)) {
+        section.classList.add("drop-target");
+      }
+    });
+    section.addEventListener("dragleave", () => section.classList.remove("drop-target"));
+    section.addEventListener("drop", (event) => {
+      section.classList.remove("drop-target");
+      event.stopPropagation();
+      drop(event, initiative.id);
+    });
+  }
   section.append(initiativeHeader(initiative, current));
 
   const children = el("div", "children");
@@ -110,7 +117,14 @@ function initiativeSection(initiative: InitiativeCard, current: boolean): HTMLEl
       action("run-all", "Open All Agents", "agentrus.openAllAgents", { initiativeId: initiative.id }),
       action("person-add", "Add Agent", "agentrus.addAgent", { initiativeId: initiative.id }),
     ]),
-    groupBody(initiative, "agents", initiative.agents.map((agent) => agentRow(initiative, agent))),
+    groupBody(
+      initiative,
+      "agents",
+      initiative.agents.flatMap((agent) => [
+        agentRow(initiative, agent),
+        ...agent.instances.map((instance) => instanceRow(initiative, agent, instance)),
+      ]),
+    ),
     group(initiative, "docs", "book", "Docs", initiative.docs.length, [
       action("add", "Add Doc", "agentrus.addDoc", { initiativeId: initiative.id }),
       action("folder-opened", "Reveal Docs Folder", "agentrus.revealDocsFolder", {
@@ -132,19 +146,25 @@ function initiativeSection(initiative: InitiativeCard, current: boolean): HTMLEl
 
 function initiativeHeader(initiative: InitiativeCard, current: boolean): HTMLElement {
   const card = el("div", "card initiative-header");
-  context(card, "initiative", { initiativeId: initiative.id });
-  card.draggable = true;
-  card.addEventListener("dragstart", (event) => {
-    event.dataTransfer?.setData(MIME, initiative.id);
-    card.classList.add("dragging");
-  });
-  card.addEventListener("dragend", () => card.classList.remove("dragging"));
+  context(card, "initiative", { initiativeId: initiative.id }, { agentrusBase: initiative.base });
+  if (!initiative.base) {
+    card.draggable = true;
+    card.addEventListener("dragstart", (event) => {
+      event.dataTransfer?.setData(MIME, initiative.id);
+      card.classList.add("dragging");
+    });
+    card.addEventListener("dragend", () => card.classList.remove("dragging"));
+  }
   const where = initiative.branch ?? basename(initiative.worktreePath);
   card.title = [
     initiative.name,
     initiative.branch ? `Branch: ${initiative.branch}` : "",
     `${initiative.managed ? "Worktree" : "Directory"}: ${initiative.worktreePath}`,
-    initiative.managed ? "" : "Uses the repo as-is — no worktree of its own.",
+    initiative.base
+      ? "Always here. Every agent you open is a fresh session; open as many as you like."
+      : initiative.managed
+        ? ""
+        : "Uses the repo as-is — no worktree of its own.",
     current ? "Open in this window." : "",
   ]
     .filter(Boolean)
@@ -152,7 +172,7 @@ function initiativeHeader(initiative: InitiativeCard, current: boolean): HTMLEle
 
   card.append(
     chevron(initiative.id),
-    codicon(initiative.managed ? "git-branch" : "repo"),
+    codicon(initiative.base ? "home" : initiative.managed ? "git-branch" : "repo"),
     el("span", "name", initiative.name),
     el("span", "where", where),
   );
@@ -216,15 +236,18 @@ function agentRow(initiative: InitiativeCard, agent: AgentCard): HTMLElement {
   const payload: Payload = { initiativeId: initiative.id, role: agent.role };
   const card = el("div", "card agent");
   // Only agents the user added may be removed; the defaults stay put.
-  context(card, "agent", payload, { agentrusCustom: agent.custom });
+  context(card, "agent", payload, { agentrusCustom: agent.custom, agentrusBase: initiative.base });
   card.title = [
     `${agent.role} — ${agent.model}`,
     agent.skill ? `Startup skill: /${agent.skill}` : "",
-    agent.running
-      ? runningTooltip(agent)
-      : agent.started
-        ? "Click to reopen; the conversation resumes where it left off."
-        : "Click to start this agent's conversation.",
+    initiative.base && agent.instances.length > 0 ? `${agent.instances.length} running.` : "",
+    initiative.base
+      ? `Click to start another ${agent.role}; every one is a fresh session.`
+      : agent.running
+        ? runningTooltip(agent.activity)
+        : agent.started
+          ? "Click to reopen; the conversation resumes where it left off."
+          : "Click to start this agent's conversation.",
   ]
     .filter(Boolean)
     .join("\n");
@@ -232,9 +255,13 @@ function agentRow(initiative: InitiativeCard, agent: AgentCard): HTMLElement {
   const lines = el("div", "lines");
   const first = el("div", "line");
   first.append(el("span", "role", agent.role));
-  const status = chip(agent);
-  if (status) {
-    first.append(status);
+  // A Workbench role is a launcher; its sessions report on their own rows.
+  if (initiative.base) {
+    if (agent.instances.length > 0) {
+      first.append(el("span", "count", String(agent.instances.length)));
+    }
+  } else if (agent.running) {
+    first.append(chip(agent.activity));
   }
   lines.append(first, el("div", "detail", `${agent.model}${agent.skill ? ` · /${agent.skill}` : ""}`));
 
@@ -243,7 +270,29 @@ function agentRow(initiative: InitiativeCard, agent: AgentCard): HTMLElement {
     lines,
     actions([action("settings-gear", "Configure Agent", "agentrus.configureAgent", payload)]),
   );
-  card.addEventListener("click", () => send("agentrus.openAgent", payload));
+  card.addEventListener("click", (event) => {
+    // On the Workbench every click starts a session, so a double-click must not start two.
+    if (initiative.base && event.detail > 1) {
+      return;
+    }
+    send("agentrus.openAgent", payload);
+  });
+  return card;
+}
+
+function instanceRow(initiative: InitiativeCard, agent: AgentCard, instance: InstanceCard): HTMLElement {
+  const payload: Payload = { initiativeId: initiative.id, role: agent.role, instanceId: instance.id };
+  const card = el("div", "card instance");
+  indent(card, 1);
+  context(card, "instance", payload);
+  card.title = `${instance.name}\n${runningTooltip(instance.activity)}`;
+  card.append(
+    codicon(agent.icon),
+    el("span", "name", `${agent.role} · ${instance.id}`),
+    chip(instance.activity),
+    actions([action("close", "Close Agent", "agentrus.closeInstance", payload)]),
+  );
+  card.addEventListener("click", () => send("agentrus.revealInstance", payload));
   return card;
 }
 
@@ -255,11 +304,8 @@ function agentRow(initiative: InitiativeCard, agent: AgentCard): HTMLElement {
  * desaturated gold too close to its warmer neighbours to tell apart at this
  * size — the one thing this colouring exists for.
  */
-function chip(agent: AgentCard): HTMLElement | undefined {
-  if (!agent.running) {
-    return undefined;
-  }
-  switch (agent.activity) {
+function chip(activity: Activity | undefined): HTMLElement {
+  switch (activity) {
     case "working": {
       const busy = el("span", "chip working");
       busy.append(codicon("loading", "codicon-modifier-spin"), el("span", undefined, "working…"));
@@ -279,8 +325,8 @@ function chip(agent: AgentCard): HTMLElement | undefined {
   }
 }
 
-function runningTooltip(agent: AgentCard): string {
-  switch (agent.activity) {
+function runningTooltip(activity: Activity | undefined): string {
+  switch (activity) {
     case "working":
       return "Mid-turn — working on something.";
     case "needs-you":

@@ -1,6 +1,7 @@
 import { open, stat } from "node:fs/promises";
 import * as vscode from "vscode";
 import { HookStatus, readStatus, statusPath } from "./hooks";
+import { Instance, Instances } from "./instances";
 import { Agent, agentKey, Initiative } from "./model";
 import { namedTranscripts, sessionName } from "./sessions";
 import { Store } from "./store";
@@ -242,6 +243,7 @@ export class ActivityMonitor implements vscode.Disposable {
     private readonly context: vscode.ExtensionContext,
     private readonly store: Store,
     private readonly terminals: Terminals,
+    private readonly instances: Instances,
   ) {
     // `*`, not `**`: status files are flat, and a recursive pattern would have
     // VS Code watch the tree through FSEvents, which coalesces events for
@@ -264,20 +266,57 @@ export class ActivityMonitor implements vscode.Disposable {
    * is doing, not a guess made from the file it left behind.
    */
   get(initiative: Initiative, agent: Agent): Activity | undefined {
-    const key = `${initiative.id}:${agentKey(agent)}`;
+    return this.verdict(`${initiative.id}:${agentKey(agent)}`);
+  }
+
+  getInstance(instance: Instance): Activity | undefined {
+    return this.verdict(`${instance.initiativeId}:${instance.key}`);
+  }
+
+  private verdict(key: string): Activity | undefined {
     return this.hooks.get(key) ?? this.verdicts.get(key);
   }
 
-  /** Re-read every agent's status file after anything in the folder changes. */
-  private async readHooks(): Promise<void> {
-    const live = new Map<string, Activity>();
+  private watched(): Watched[] {
+    const list: Watched[] = [];
     for (const initiative of this.store.all()) {
       for (const agent of initiative.agents) {
-        const status = await readStatus(statusPath(this.context, initiative, agent));
-        const activity = status && hookActivity(status);
-        if (activity) {
-          live.set(`${initiative.id}:${agentKey(agent)}`, activity);
-        }
+        list.push({
+          key: `${initiative.id}:${agentKey(agent)}`,
+          status: statusPath(this.context, initiative, agent),
+          worktreePath: initiative.worktreePath,
+          sessionName: sessionName(initiative, agent),
+          running: this.terminals.isRunning(initiative, agentKey(agent)),
+        });
+      }
+    }
+    for (const instance of this.instances.all()) {
+      const initiative = this.store.find(instance.initiativeId);
+      if (!initiative) {
+        continue;
+      }
+      list.push({
+        key: `${initiative.id}:${instance.key}`,
+        status: statusPath(this.context, initiative, instance, instance.id),
+        worktreePath: initiative.worktreePath,
+        sessionName: instance.sessionName,
+        running: this.terminals.isRunning(initiative, instance.key),
+      });
+    }
+    return list;
+  }
+
+  /**
+   * Re-read every agent's status file after anything in the folder changes,
+   * or after an agent this window did not launch joins the list.
+   */
+  async readHooks(): Promise<void> {
+    const live = new Map<string, Activity>();
+    for (const target of this.watched()) {
+      const status = await readStatus(target.status);
+      const activity = status && hookActivity(status);
+      if (activity) {
+        live.set(target.key, activity);
       }
     }
 
@@ -312,11 +351,7 @@ export class ActivityMonitor implements vscode.Disposable {
   }
 
   private hasLiveAgent(): boolean {
-    return this.store
-      .all()
-      .some((initiative) =>
-        initiative.agents.some((agent) => this.terminals.isRunning(initiative, agentKey(agent))),
-      );
+    return this.watched().some((target) => target.running);
   }
 
   private stop(): void {
@@ -332,25 +367,21 @@ export class ActivityMonitor implements vscode.Disposable {
   }
 
   /** The agent's transcript, remembered across polls while it still exists. */
-  private async transcriptOf(
-    key: string,
-    initiative: Initiative,
-    agent: Agent,
-  ): Promise<string | undefined> {
-    const cached = this.transcripts.get(key);
+  private async transcriptOf(target: Watched): Promise<string | undefined> {
+    const cached = this.transcripts.get(target.key);
     if (cached) {
       try {
         await stat(cached);
         return cached;
       } catch {
-        this.transcripts.delete(key);
+        this.transcripts.delete(target.key);
       }
     }
 
-    const files = await namedTranscripts(initiative.worktreePath, sessionName(initiative, agent));
+    const files = await namedTranscripts(target.worktreePath, target.sessionName);
     const newest = files && files.length > 0 ? await newestOf(files) : undefined;
     if (newest) {
-      this.transcripts.set(key, newest);
+      this.transcripts.set(target.key, newest);
     }
     return newest;
   }
@@ -363,22 +394,19 @@ export class ActivityMonitor implements vscode.Disposable {
     this.polling = true;
     try {
       const live = new Map<string, Activity>();
-      for (const initiative of this.store.all()) {
-        for (const agent of initiative.agents) {
-          const key = `${initiative.id}:${agentKey(agent)}`;
-          if (!this.terminals.isRunning(initiative, agentKey(agent))) {
-            continue;
-          }
-          // Hooks already answer for this one, and better. Reading its
-          // transcript would only produce a verdict nothing ever consults.
-          if (this.hooks.has(key)) {
-            continue;
-          }
-          const file = await this.transcriptOf(key, initiative, agent);
-          const activity = file ? await transcriptActivity(file) : undefined;
-          if (activity) {
-            live.set(key, activity);
-          }
+      for (const target of this.watched()) {
+        if (!target.running) {
+          continue;
+        }
+        // Hooks already answer for this one, and better. Reading its
+        // transcript would only produce a verdict nothing ever consults.
+        if (this.hooks.has(target.key)) {
+          continue;
+        }
+        const file = await this.transcriptOf(target);
+        const activity = file ? await transcriptActivity(file) : undefined;
+        if (activity) {
+          live.set(target.key, activity);
         }
       }
 
@@ -399,6 +427,15 @@ export class ActivityMonitor implements vscode.Disposable {
     this.watcher.dispose();
     this.changed.dispose();
   }
+}
+
+interface Watched {
+  /** `<initiativeId>:<terminal key>`, shared by both verdict maps. */
+  key: string;
+  status: string;
+  worktreePath: string;
+  sessionName: string;
+  running: boolean;
 }
 
 function sameVerdicts(a: Map<string, Activity>, b: Map<string, Activity>): boolean {

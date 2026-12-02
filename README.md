@@ -22,6 +22,25 @@ It runs in one of three places:
 
 Worktrees keep parallel initiatives out of each other's files. Agent"R"Us only ever deletes worktrees it created.
 
+## Workbench
+
+Every repo has a **Workbench**, pinned above the initiatives. It has agents, docs and shells like an initiative, and runs in the repo root on whatever branch is checked out there.
+
+| | Workbench | Initiative |
+| --- | --- | --- |
+| Removing, dragging, moving | Not possible; always first | Yes |
+| Clicking an agent | Starts a brand-new session every time | Resumes its conversation |
+| Agents per role | Any number at once | One |
+| Lifecycle | **Archive Workbench Docs** only; the row stays | Remove |
+| MCP tools | `agentrus` server | None |
+
+- Each session is named `Workbench-<agent>-<8 hex>`, e.g. `Workbench-dev-3f2a9c1b`, and listed under its role with its own status chip. Click it to show its terminal; **✕** closes it.
+- Sessions live only as long as their terminal in this window. Nothing about them is stored.
+- **Archive Workbench Docs** moves the docs folder to `archive/` like a removal does, and an empty one takes its place. Running sessions keep going.
+- Workbench agents launch with an `agentrus` MCP server, served by this window on `127.0.0.1` behind a per-window token:
+  - `list_initiatives`: name, branch, directory and docs folder of every initiative.
+  - `create_initiative`: `name`, `where` (`repo`, `worktree` or `existing`), and optional `branch`, `baseRef`, `directory`. Same defaults and checks as **`+`**, without the questions; a directory inside the repo is refused. The new initiative appears in this window's sidebar straight away, and in other windows once they are reloaded.
+
 ## Agents
 
 Every initiative starts with six agents, all on `opus` by default:
@@ -121,8 +140,8 @@ Open a git repository, then the Agent"R"Us view in the activity bar.
 
 - Initiative, agent and shell cards have a **cog** with the same actions as their right-click menu.
 - **`+`** creates an initiative. **Refresh** re-checks worktrees against git.
-- Initiatives start collapsed, except the one this window is open on, which carries a **this window** badge.
-- Reorder initiatives by dragging, or with **Move Initiative Up** / **Move Initiative Down**.
+- Initiatives start collapsed, except the one this window is open on, which carries a **this window** badge. The Workbench never does.
+- Reorder initiatives by dragging, or with **Move Initiative Up** / **Move Initiative Down**. The Workbench stays first.
 
 | Action | Where | |
 | --- | --- | --- |
@@ -138,6 +157,8 @@ Open a git repository, then the Agent"R"Us view in the activity bar.
 | Add Default Shells | Shells group | Adds `agentrus.defaultShells` |
 | Remove Initiative | initiative | See [Removing](#removing) |
 | Remove Initiatives… | view `...` menu | Several at once, one after another |
+| Archive Workbench Docs | Workbench | See [Workbench](#workbench) |
+| Close Agent | Workbench session | Closes its terminal |
 | Open Archived Docs / Copy Archive Path / Open Settings | view `...` menu | |
 
 ## Settings

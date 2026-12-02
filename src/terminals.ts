@@ -37,6 +37,21 @@ export class Terminals implements vscode.Disposable {
     return this.terminals.has(id(initiative, key));
   }
 
+  /** Whether this terminal is one we already track, under any key. */
+  tracks(terminal: vscode.Terminal): boolean {
+    return [...this.terminals.values()].includes(terminal);
+  }
+
+  /** Take over a terminal this window did not create, e.g. one reconnected after a reload. */
+  adopt(initiative: Initiative, key: string, terminal: vscode.Terminal): void {
+    this.terminals.set(id(initiative, key), terminal);
+    this.changed.fire();
+  }
+
+  show(initiative: Initiative, key: string): void {
+    this.terminals.get(id(initiative, key))?.show(false);
+  }
+
   /** True if the terminal had to be created, i.e. the command was sent. */
   open(initiative: Initiative, spec: TerminalSpec): boolean {
     const existing = this.terminals.get(id(initiative, spec.key));

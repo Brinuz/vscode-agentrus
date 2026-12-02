@@ -64,10 +64,26 @@ export interface Initiative {
    * directory, or treat a missing worktree as a dead initiative.
    */
   managed?: boolean;
+  /** The repo's Workbench: pinned first, never removed, every launch a fresh session. */
+  base?: true;
   agents: Agent[];
   shells: Shell[];
   docs: Doc[];
   createdAt: number;
+}
+
+export interface InitiativeSpec {
+  name: string;
+  /** "repo" runs in the repo root; the other two create a worktree. */
+  where: "repo" | "worktree" | "existing";
+  /** New branch for "worktree"; the branch to check out for "existing". */
+  branch?: string;
+  /**
+   * Ref a "worktree" branch is cut from; for "existing", the remote branch a
+   * new local `branch` tracks.
+   */
+  baseRef?: string;
+  directory?: string;
 }
 
 const DEFAULT_ICONS: Record<string, string> = {

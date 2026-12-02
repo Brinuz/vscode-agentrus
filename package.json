@@ -238,6 +238,23 @@
         "title": "Delete Folder",
         "category": "Agent\"R\"Us",
         "icon": "$(trash)"
+      },
+      {
+        "command": "agentrus.archiveWorkbenchDocs",
+        "title": "Archive Workbench Docs",
+        "category": "Agent\"R\"Us",
+        "icon": "$(archive)"
+      },
+      {
+        "command": "agentrus.revealInstance",
+        "title": "Show Agent Terminal",
+        "category": "Agent\"R\"Us"
+      },
+      {
+        "command": "agentrus.closeInstance",
+        "title": "Close Agent",
+        "category": "Agent\"R\"Us",
+        "icon": "$(close)"
       }
     ],
     "menus": {
@@ -311,17 +328,22 @@
         },
         {
           "command": "agentrus.moveInitiativeUp",
-          "when": "webviewId == 'agentrus.initiatives' && webviewSection == 'initiative'",
+          "when": "webviewId == 'agentrus.initiatives' && webviewSection == 'initiative' && !agentrusBase",
           "group": "2_order@1"
         },
         {
           "command": "agentrus.moveInitiativeDown",
-          "when": "webviewId == 'agentrus.initiatives' && webviewSection == 'initiative'",
+          "when": "webviewId == 'agentrus.initiatives' && webviewSection == 'initiative' && !agentrusBase",
           "group": "2_order@2"
         },
         {
           "command": "agentrus.removeInitiative",
-          "when": "webviewId == 'agentrus.initiatives' && webviewSection == 'initiative'",
+          "when": "webviewId == 'agentrus.initiatives' && webviewSection == 'initiative' && !agentrusBase",
+          "group": "3_modify@1"
+        },
+        {
+          "command": "agentrus.archiveWorkbenchDocs",
+          "when": "webviewId == 'agentrus.initiatives' && webviewSection == 'initiative' && agentrusBase",
           "group": "3_modify@1"
         },
         {
@@ -366,7 +388,7 @@
         },
         {
           "command": "agentrus.resetSession",
-          "when": "webviewId == 'agentrus.initiatives' && webviewSection == 'agent'",
+          "when": "webviewId == 'agentrus.initiatives' && webviewSection == 'agent' && !agentrusBase",
           "group": "1_modify@3"
         },
         {
@@ -408,11 +430,28 @@
           "command": "agentrus.deleteDocSubfolder",
           "when": "webviewId == 'agentrus.initiatives' && webviewSection == 'doc-folder'",
           "group": "2_remove@1"
+        },
+        {
+          "command": "agentrus.closeInstance",
+          "when": "webviewId == 'agentrus.initiatives' && webviewSection == 'instance'",
+          "group": "2_remove@1"
         }
       ],
       "commandPalette": [
         {
           "command": "agentrus.openAgent",
+          "when": "false"
+        },
+        {
+          "command": "agentrus.archiveWorkbenchDocs",
+          "when": "false"
+        },
+        {
+          "command": "agentrus.revealInstance",
+          "when": "false"
+        },
+        {
+          "command": "agentrus.closeInstance",
           "when": "false"
         },
         {
@@ -650,10 +689,12 @@
     "check-types": "tsc --noEmit && tsc --noEmit -p tsconfig.webview.json"
   },
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@types/node": "^20.11.0",
     "@types/vscode": "^1.90.0",
     "@vscode/codicons": "^0.0.46-24",
     "esbuild": "^0.24.0",
-    "typescript": "^5.6.0"
+    "typescript": "^5.6.0",
+    "zod": "^4.6.7"
   }
 }

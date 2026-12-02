@@ -34,14 +34,16 @@ export function sessionName(initiative: Initiative, agent: Agent): string {
  */
 export function launchCommand(
   claudeCommand: string,
-  initiative: Initiative,
+  session: string,
   agent: Agent,
   resume: boolean,
   docsDir: string,
   settingsPath: string,
+  mcpConfig?: string,
 ): string {
-  const name = quote(sessionName(initiative, agent));
-  const flags = `--model ${agent.model} --settings ${quote(settingsPath)} --add-dir ${quote(docsDir)}`;
+  const name = quote(session);
+  const mcp = mcpConfig ? ` --mcp-config ${quote(mcpConfig)}` : "";
+  const flags = `--model ${agent.model} --settings ${quote(settingsPath)}${mcp} --add-dir ${quote(docsDir)}`;
   // The startup skill goes to resumes too, not just the first launch: it
   // re-briefs the agent after compaction may have eroded the original
   // instructions. The docs directory rides along as the skill's argument,

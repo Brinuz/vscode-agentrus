@@ -58,26 +58,42 @@ export interface HookStatus {
 export function settingsPath(
   context: vscode.ExtensionContext,
   initiative: Initiative,
-  agent: Agent,
+  agent: Pick<Agent, "role">,
+  instanceId?: string,
 ): string {
-  return join(context.globalStorageUri.fsPath, "hooks", `${fileName(initiative, agent)}.json`);
+  return join(
+    context.globalStorageUri.fsPath,
+    "hooks",
+    `${fileName(initiative, agent, instanceId)}.json`,
+  );
 }
 
 export function statusPath(
   context: vscode.ExtensionContext,
   initiative: Initiative,
-  agent: Agent,
+  agent: Pick<Agent, "role">,
+  instanceId?: string,
 ): string {
-  return join(context.globalStorageUri.fsPath, "status", `${fileName(initiative, agent)}.status`);
+  return join(
+    context.globalStorageUri.fsPath,
+    "status",
+    `${fileName(initiative, agent, instanceId)}.status`,
+  );
 }
 
 /**
  * The initiative's id rather than its name: names repeat, and two initiatives
  * sharing a status file would show each other's state. The role rides along
- * only to keep the folder readable while debugging.
+ * only to keep the folder readable while debugging. Workbench agents run
+ * several per role, so theirs add the instance id.
  */
-function fileName(initiative: Initiative, agent: Agent): string {
-  return `${initiative.id}-${slugify(agent.role)}`;
+function fileName(
+  initiative: Initiative,
+  agent: Pick<Agent, "role">,
+  instanceId: string | undefined,
+): string {
+  const base = `${initiative.id}-${slugify(agent.role)}`;
+  return instanceId ? `${base}-${instanceId}` : base;
 }
 
 /**
@@ -99,9 +115,10 @@ export async function ensureHookSettings(
   context: vscode.ExtensionContext,
   initiative: Initiative,
   agent: Agent,
+  instanceId?: string,
 ): Promise<string> {
-  const settings = settingsPath(context, initiative, agent);
-  const status = statusPath(context, initiative, agent);
+  const settings = settingsPath(context, initiative, agent, instanceId);
+  const status = statusPath(context, initiative, agent, instanceId);
   await mkdir(dirname(settings), { recursive: true });
   await mkdir(dirname(status), { recursive: true });
   await writeFile(settings, JSON.stringify(hookSettings(status), null, 2));
@@ -173,10 +190,11 @@ function payloadMessage(json: string): string | undefined {
 export async function removeHookFiles(
   context: vscode.ExtensionContext,
   initiative: Initiative,
-  agent: Agent,
+  agent: Pick<Agent, "role">,
+  instanceId?: string,
 ): Promise<void> {
-  await rm(settingsPath(context, initiative, agent), { force: true });
-  await rm(statusPath(context, initiative, agent), { force: true });
+  await rm(settingsPath(context, initiative, agent, instanceId), { force: true });
+  await rm(statusPath(context, initiative, agent, instanceId), { force: true });
 }
 
 export async function removeInitiativeHookFiles(
