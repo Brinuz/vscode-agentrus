@@ -14,3 +14,6 @@ docs/**
 test/**
 vitest.config.mts
 tsconfig.test.json
+.vscode-test/**
+.vscode-test.mjs
+tsconfig.integration.json
