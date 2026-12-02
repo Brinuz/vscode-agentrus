@@ -266,7 +266,7 @@ function agentRow(initiative: InitiativeCard, agent: AgentCard): HTMLElement {
   lines.append(first, el("div", "detail", `${agent.model}${agent.skill ? ` · /${agent.skill}` : ""}`));
 
   card.append(
-    codicon(agent.icon),
+    roleIcon(agent),
     lines,
     actions([action("settings-gear", "Configure Agent", "agentrus.configureAgent", payload)]),
   );
@@ -287,7 +287,7 @@ function instanceRow(initiative: InitiativeCard, agent: AgentCard, instance: Ins
   context(card, "instance", payload);
   card.title = `${instance.name}\n${runningTooltip(instance.activity)}`;
   card.append(
-    codicon(agent.icon),
+    roleIcon(agent),
     el("span", "name", `${agent.role} · ${instance.id}`),
     chip(instance.activity),
     actions([action("close", "Close Agent", "agentrus.closeInstance", payload)]),
@@ -571,6 +571,11 @@ function el(tag: string, className?: string, text?: string): HTMLElement {
 
 function codicon(name: string, extra?: string): HTMLElement {
   return el("span", `codicon codicon-${name}${extra ? ` ${extra}` : ""}`);
+}
+
+/** Default roles get a hue from style.css; an added agent never does, whatever its name. */
+function roleIcon(agent: AgentCard): HTMLElement {
+  return codicon(agent.icon, agent.custom ? undefined : `role-${agent.role}`);
 }
 
 function basename(path: string): string {

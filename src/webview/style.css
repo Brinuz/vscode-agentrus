@@ -73,8 +73,9 @@ body {
 
 /*
  * A hue per group, on the header and on the guide running down its children.
- * Cool colours only: warm and green already mean working, needs you and idle
- * on the agent cards, and a section that borrowed one would blunt all three.
+ * Sections take cool colours only: warm and green already mean working, needs
+ * you and idle on the agent cards, and a section that borrowed one would blunt
+ * all three.
  * Shells take the terminal's cyan rather than a chart colour — the palette has
  * no cyan, and a terminal is what a shell is.
  */
@@ -88,6 +89,30 @@ body {
 
 .shells-group {
   --accent: var(--vscode-terminal-ansiCyan);
+}
+
+/*
+ * A hue per default role, on its icon only, so a role can be spotted down a
+ * long list. Generic and added agents keep the plain icon colour.
+ */
+.role-orchestrator {
+  color: var(--vscode-charts-purple);
+}
+
+.role-architect {
+  color: var(--vscode-charts-blue);
+}
+
+.role-dev {
+  color: var(--vscode-terminal-ansiCyan);
+}
+
+.role-reviewer {
+  color: var(--vscode-terminal-ansiMagenta);
+}
+
+.role-qa {
+  color: var(--vscode-charts-orange);
 }
 
 .group .count {
