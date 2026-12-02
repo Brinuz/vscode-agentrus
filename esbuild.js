@@ -14,6 +14,35 @@ async function copyCodicons() {
   }
 }
 
+/**
+ * Prints what the $esbuild-watch problem matcher waits for: a start and end
+ * line around each build, and every error as "✘ [ERROR]" plus file:line:column.
+ * esbuild's own logging is silenced so errors are not reported twice.
+ */
+const esbuildProblemMatcherPlugin = {
+  name: "esbuild-problem-matcher",
+  setup(build) {
+    build.onStart(() => {
+      console.log("[watch] build started");
+    });
+    build.onEnd((result) => {
+      for (const { text, location } of result.errors) {
+        console.error(`✘ [ERROR] ${text}`);
+        if (location) {
+          console.error(`    ${location.file}:${location.line}:${location.column}:`);
+        }
+      }
+      for (const { text, location } of result.warnings) {
+        console.warn(`▲ [WARNING] ${text}`);
+        if (location) {
+          console.warn(`    ${location.file}:${location.line}:${location.column}:`);
+        }
+      }
+      console.log("[watch] build finished");
+    });
+  },
+};
+
 async function main() {
   await copyCodicons();
 
@@ -28,7 +57,8 @@ async function main() {
       platform: "node",
       outfile: "dist/extension.js",
       external: ["vscode"],
-      logLevel: "warning",
+      logLevel: "silent",
+      plugins: [esbuildProblemMatcherPlugin],
     }),
     esbuild.context({
       entryPoints: [
@@ -42,7 +72,8 @@ async function main() {
       sourcesContent: false,
       platform: "browser",
       outdir: "dist",
-      logLevel: "warning",
+      logLevel: "silent",
+      plugins: [esbuildProblemMatcherPlugin],
     }),
   ]);
 

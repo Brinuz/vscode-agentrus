@@ -685,7 +685,9 @@
   "scripts": {
     "vscode:prepublish": "npm run check-types && node esbuild.js --production",
     "build": "node esbuild.js",
-    "watch": "node esbuild.js --watch",
+    "watch:esbuild": "node esbuild.js --watch",
+    "watch:tsc": "tsc --noEmit --watch --preserveWatchOutput",
+    "watch:tsc:webview": "tsc --noEmit --watch --preserveWatchOutput -p tsconfig.webview.json",
     "check-types": "tsc --noEmit && tsc --noEmit -p tsconfig.webview.json && tsc -p tsconfig.test.json && tsc --noEmit -p tsconfig.integration.json",
     "test": "vitest run",
     "test:watch": "vitest",

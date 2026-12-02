@@ -8,10 +8,37 @@
       "group": "build"
     },
     {
+      "label": "watch",
+      "dependsOn": [
+        "npm: watch:esbuild",
+        "npm: watch:tsc",
+        "npm: watch:tsc:webview"
+      ],
+      "presentation": { "reveal": "never" },
+      "group": { "kind": "build", "isDefault": true }
+    },
+    {
       "type": "npm",
-      "script": "watch",
+      "script": "watch:esbuild",
       "isBackground": true,
       "problemMatcher": "$esbuild-watch",
+      "presentation": { "group": "watch", "reveal": "never" },
+      "group": "build"
+    },
+    {
+      "type": "npm",
+      "script": "watch:tsc",
+      "isBackground": true,
+      "problemMatcher": "$tsc-watch",
+      "presentation": { "group": "watch", "reveal": "never" },
+      "group": "build"
+    },
+    {
+      "type": "npm",
+      "script": "watch:tsc:webview",
+      "isBackground": true,
+      "problemMatcher": "$tsc-watch",
+      "presentation": { "group": "watch", "reveal": "never" },
       "group": "build"
     }
   ]

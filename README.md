@@ -181,12 +181,11 @@ Open a git repository, then the Agent"R"Us view in the activity bar.
 
 ```sh
 npm install
-npm run watch               # rebuild on change
 npm test                    # unit tests (Vitest)
 npm run test:integration    # smoke tests in VS Code Insiders
 ```
 
-Press `F5` for an Extension Development Host. To install a build:
+Run the default build task (**watch**) to rebuild and type-check on change. Press `F5` for an Extension Development Host. To install a build:
 
 ```sh
 npx @vscode/vsce package --allow-missing-repository --skip-license
