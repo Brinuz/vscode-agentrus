@@ -2,7 +2,7 @@
 
 A VS Code sidebar for running several Claude Code agents across several pieces of work without losing track of them.
 
-<img src="docs/images/sidebar.png" alt="The Agent&quot;R&quot;Us sidebar: a &quot;Billing migration&quot; initiative open in this window, its six agents showing idle, needs you and working states, docs with a qa-runs folder opened onto one day's screenshots and results.csv, and two shells, with two more initiatives collapsed below" width="400">
+<img src="docs/images/sidebar.png" alt="The Agent&quot;R&quot;Us sidebar in light mode: the Workbench pinned on top with an architect session and two dev sessions running under their roles, then a &quot;Billing migration&quot; initiative open in this window, its six agents showing idle, needs you and working states, docs with a qa-runs folder opened onto one day's screenshots and results.csv, and two shells, with two more initiatives collapsed below" width="400">
 
 *Sample data. Regenerate with `npm run build && scripts/readme-shots/shoot.sh`.*
 
