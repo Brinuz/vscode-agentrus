@@ -10,6 +10,7 @@ tsconfig.webview.json
 **/*.ts
 .gitignore
 scripts/**
+promo/**
 docs/**
 test/**
 vitest.config.mts

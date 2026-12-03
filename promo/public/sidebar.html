@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<!--
+  Hosts the real sidebar webview (public/dist, copied from the repo's dist/)
+  inside the promo video. The video posts one "frame" message per video frame:
+  a snapshot plus which cards are folded, what looks hovered, where to scroll
+  and what to measure. This page renders it synchronously and answers with
+  "rendered" so Remotion knows the frame is ready to capture.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" href="dist/codicon.css" />
+    <link rel="stylesheet" href="dist/webview.css" />
+    <style>
+      /* VS Code "Light Modern" values for the variables webview.css reads
+         (the same set as scripts/readme-shots/harness.html). */
+      :root {
+        --vscode-font-family: -apple-system, BlinkMacSystemFont, "Segoe WPC", "Segoe UI", sans-serif;
+        --vscode-font-size: 13px;
+        --vscode-foreground: #3b3b3b;
+        --vscode-descriptionForeground: #3b3b3b;
+        --vscode-icon-foreground: #3b3b3b;
+        --vscode-focusBorder: #005fb8;
+        --vscode-button-background: #005fb8;
+        --vscode-button-foreground: #ffffff;
+        --vscode-button-hoverBackground: #0258a8;
+        --vscode-list-hoverBackground: #f2f2f2;
+        --vscode-toolbar-hoverBackground: rgba(184, 184, 184, 0.31);
+        --vscode-charts-blue: #1a85ff;
+        --vscode-charts-green: #388a34;
+        --vscode-charts-purple: #652d90;
+        --vscode-charts-red: #e51400;
+        --vscode-charts-orange: #d18616;
+        --vscode-terminal-ansiCyan: #0598bc;
+        --vscode-terminal-ansiMagenta: #bc05bc;
+        --vscode-terminal-ansiYellow: #949800;
+        --spin: 0deg;
+      }
+      html,
+      body {
+        background: #f8f8f8;
+        color: var(--vscode-foreground);
+        font-family: var(--vscode-font-family);
+        font-size: var(--vscode-font-size);
+        margin: 0;
+        overflow: hidden;
+      }
+      /* Video time, not wall time: the spinner turns with the frame number. */
+      .codicon-modifier-spin {
+        animation: none !important;
+        transform: rotate(var(--spin));
+      }
+      .fake-hover {
+        background: var(--vscode-list-hoverBackground);
+      }
+      .fake-hover > .actions {
+        visibility: visible;
+      }
+      /* A card that has just appeared or changed flashes in. */
+      .fresh {
+        animation: none;
+        background: rgba(26, 133, 255, calc(0.14 * var(--fresh, 0)));
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script>
+      // What the webview believes is folded, mirrored from its setState calls.
+      let actual = { collapsed: [], expanded: [] };
+
+      window.acquireVsCodeApi = () => ({
+        postMessage() {},
+        getState: () => ({ collapsed: [], expanded: [] }),
+        setState(state) {
+          actual = { collapsed: [...state.collapsed], expanded: [...(state.expanded ?? [])] };
+        },
+      });
+
+      /** Every card carries its payload in data-vscode-context; match on a subset. */
+      function find(match) {
+        if (!match) return null;
+        for (const node of document.querySelectorAll("[data-vscode-context]")) {
+          const context = JSON.parse(node.dataset.vscodeContext);
+          if (Object.entries(match).every(([key, value]) => context[key] === value)) {
+            return node;
+          }
+        }
+        return null;
+      }
+
+      /** The card whose click folds or unfolds `key`. */
+      function toggler(key, snapshot) {
+        const parts = key.split(":");
+        if (parts.length === 1) return find({ webviewSection: "initiative", initiativeId: key });
+        if (parts[1] === "docs" && parts.length > 2) {
+          const initiative = snapshot.initiatives.find((i) => i.id === parts[0]);
+          const folder = initiative?.docFolders.find((f) => f.rel === parts.slice(2).join(":"));
+          return folder ? find({ webviewSection: "doc-folder", initiativeId: parts[0], docPath: folder.path }) : null;
+        }
+        return find({ webviewSection: `${parts[1]}-group`, initiativeId: parts[0] });
+      }
+
+      function sync(want, have, snapshot) {
+        const wantSet = new Set(want);
+        const haveSet = new Set(have);
+        for (const key of new Set([...want, ...have])) {
+          if (wantSet.has(key) !== haveSet.has(key)) {
+            toggler(key, snapshot)?.click();
+          }
+        }
+      }
+
+      // Registered before webview.js, so the frame message never reaches the
+      // webview's own listener; the snapshot is handed to it below instead.
+      window.addEventListener("message", (event) => {
+        const frame = event.data;
+        if (!frame || frame.type !== "frame") return;
+        event.stopImmediatePropagation();
+
+        document.documentElement.style.setProperty("--spin", `${frame.spin}deg`);
+        window.dispatchEvent(new MessageEvent("message", { data: frame.snapshot }));
+        sync(frame.collapsed, actual.collapsed, frame.snapshot);
+        sync(frame.expanded, actual.expanded, frame.snapshot);
+
+        for (const node of document.querySelectorAll(".fake-hover")) node.classList.remove("fake-hover");
+        find(frame.hover)?.classList.add("fake-hover");
+
+        for (const flash of frame.fresh ?? []) {
+          const node = find(flash.match);
+          if (node) {
+            node.classList.add("fresh");
+            node.style.setProperty("--fresh", String(flash.amount));
+          }
+        }
+
+        let y = 0;
+        if (frame.scroll) {
+          const target = find(frame.scroll.target);
+          if (target) {
+            const top = target.getBoundingClientRect().top + window.scrollY;
+            y = Math.max(0, top - frame.scroll.offset) * frame.scroll.progress;
+          }
+        }
+        window.scrollTo(0, y);
+
+        const rects = (frame.measure ?? []).map((match) => {
+          const node = find(match);
+          if (!node) return null;
+          const r = node.getBoundingClientRect();
+          return { x: r.x, y: r.y, width: r.width, height: r.height };
+        });
+        event.source.postMessage({ type: "rendered", id: frame.id, rects }, "*");
+      });
+    </script>
+    <script src="dist/webview.js"></script>
+  </body>
+</html>
