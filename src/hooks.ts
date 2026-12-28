@@ -128,6 +128,7 @@ export async function ensureHookSettings(
   const status = statusPath(context, initiative, agent, instanceId);
   await mkdir(dirname(settings), { recursive: true });
   await mkdir(dirname(status), { recursive: true });
+  await removeTemps(status);
   await writeFile(settings, JSON.stringify(hookSettings(status), null, 2));
   return settings;
 }
@@ -158,7 +159,8 @@ function hookSettings(status: string): unknown {
  */
 function record(event: HookEvent, status: string): string {
   const target = shellQuote(status);
-  const temp = shellQuote(`${status}.tmp`);
+  // One per hook process: tools running in parallel fire their hooks at the same time.
+  const temp = `${target}.$$.tmp`;
   return `{ printf '${event}\\n'; cat; } > ${temp} && mv ${temp} ${target}`;
 }
 
@@ -193,9 +195,13 @@ function payloadMessage(json: string): string | undefined {
   }
 }
 
-/** Temp files included: a hook killed before its `mv` leaves one behind. */
 export async function removeStatus(path: string): Promise<void> {
   await rm(path, { force: true });
+  await removeTemps(path);
+}
+
+/** A hook killed before its `mv` leaves its temp file behind. */
+async function removeTemps(path: string): Promise<void> {
   const names = await readdir(dirname(path)).catch(() => []);
   const temps = names.filter((name) => name.startsWith(`${basename(path)}.`) && name.endsWith(".tmp"));
   await Promise.all(temps.map((name) => rm(join(dirname(path), name), { force: true })));

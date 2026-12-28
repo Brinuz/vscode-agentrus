@@ -1,4 +1,5 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { exec } from "node:child_process";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -56,10 +57,34 @@ describe("ensureHookSettings", () => {
     ]);
     for (const event of Object.keys(hooks).filter((e) => e !== "SessionEnd")) {
       expect(command(event)).toBe(
-        `{ printf '${event}\\n'; cat; } > '${status}.tmp' && mv '${status}.tmp' '${status}'`,
+        `{ printf '${event}\\n'; cat; } > '${status}'.$$.tmp && mv '${status}'.$$.tmp '${status}'`,
       );
     }
     expect(command("SessionEnd")).toBe(`rm -f '${status}'`);
+  });
+
+  it("survives hooks running at the same time, as they do when Claude runs tools in parallel", async () => {
+    const { context, storage } = fakeContext();
+    const path = await ensureHookSettings(context, initiative, agent);
+    const { hooks } = JSON.parse(readFileSync(path, "utf8"));
+    const command = hooks.PreToolUse[0].hooks[0].command as string;
+    const fire = () =>
+      new Promise<unknown>((resolve) => {
+        exec(command, (error) => resolve(error)).stdin!.end('{"a":1}');
+      });
+    expect(await Promise.all(Array.from({ length: 20 }, fire))).toEqual(Array(20).fill(null));
+    expect(readFileSync(statusPath(context, initiative, agent), "utf8")).toBe('PreToolUse\n{"a":1}');
+    expect(readdirSync(join(storage, "status"))).toEqual(["init-1-my-role.status"]);
+  });
+
+  it("clears temp files a killed hook left behind, keeping the status", async () => {
+    const { context, storage } = fakeContext();
+    await ensureHookSettings(context, initiative, agent);
+    const status = statusPath(context, initiative, agent);
+    writeFileSync(status, "Stop\n");
+    writeFileSync(`${status}.123.tmp`, "Pre");
+    await ensureHookSettings(context, initiative, agent);
+    expect(readdirSync(join(storage, "status"))).toEqual(["init-1-my-role.status"]);
   });
 });
 
