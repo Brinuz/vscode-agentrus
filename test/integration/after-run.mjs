@@ -1,9 +1,8 @@
 // Runs once the test windows have closed. Deactivation disposes the MCP server,
 // which deletes its config file; one left behind means disposal broke off.
 import { existsSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { MCP_CONFIG_DIR as dir } from "./user-data.mjs";
 
-const dir = join(import.meta.dirname, "../../.vscode-test/user-data/User/globalStorage/bmonteiro.agentrus/mcp");
 if (!existsSync(dir)) {
   console.error(`after-run: ${dir} does not exist, so the extension never started its MCP server.`);
   process.exit(1);

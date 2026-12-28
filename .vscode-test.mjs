@@ -3,12 +3,10 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defineConfig } from "@vscode/test-cli";
+import { MCP_CONFIG_DIR, USER_DATA_DIR } from "./test/integration/user-data.mjs";
 
 // A config left by an earlier, interrupted run would fail after-run.mjs.
-rmSync(join(import.meta.dirname, ".vscode-test/user-data/User/globalStorage/bmonteiro.agentrus/mcp"), {
-  recursive: true,
-  force: true,
-});
+rmSync(MCP_CONFIG_DIR, { recursive: true, force: true });
 
 // Throwaway workspaces, never this repo: one git repo with a commit, one plain folder.
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), "agentrus-integration-")));
@@ -38,7 +36,8 @@ git("commit", "-q", "-m", "initial");
 // Insiders: the version under test cannot already be running, and Stable is the one in daily use.
 const shared = {
   version: "insiders",
-  launchArgs: ["--profile-temp", "--disable-extensions"],
+  launchArgs: ["--profile-temp", "--disable-extensions", `--user-data-dir=${USER_DATA_DIR}`],
+  env: { AGENTRUS_TEST_MCP_DIR: MCP_CONFIG_DIR },
   mocha: { ui: "bdd", timeout: 60_000 },
 };
 
