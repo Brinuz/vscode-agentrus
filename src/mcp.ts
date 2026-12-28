@@ -51,6 +51,8 @@ export class WorkbenchMcp implements vscode.Disposable {
     private readonly http: Server,
     /** For `--mcp-config`. Named by port: every window runs its own server. */
     readonly configPath: string,
+    readonly url: string,
+    readonly token: string,
   ) {}
 
   static async start(tools: WorkbenchTools, configDir: string): Promise<WorkbenchMcp> {
@@ -62,6 +64,7 @@ export class WorkbenchMcp implements vscode.Disposable {
     });
     const { port } = http.address() as AddressInfo;
 
+    const url = `http://127.0.0.1:${port}/mcp`;
     const configPath = join(configDir, `agentrus-${port}.json`);
     await mkdir(configDir, { recursive: true });
     await writeFile(
@@ -70,14 +73,14 @@ export class WorkbenchMcp implements vscode.Disposable {
         mcpServers: {
           agentrus: {
             type: "http",
-            url: `http://127.0.0.1:${port}/mcp`,
+            url,
             headers: { Authorization: `Bearer ${token}` },
           },
         },
       }),
       { mode: 0o600 },
     );
-    return new WorkbenchMcp(http, configPath);
+    return new WorkbenchMcp(http, configPath, url, token);
   }
 
   dispose(): void {
@@ -162,7 +165,7 @@ function mcpServer(tools: WorkbenchTools): McpServer {
     "start_agents",
     {
       description:
-        "Start agents of an existing Agent\"R\"Us initiative, each in its own terminal: a new conversation, or the agent's earlier one resumed. An agent can be given an input: it is written to BRIEF-<role>.md in the initiative's docs folder, and the agent's first message points at that file. Returns one result per agent; an agent that is already running gets an error and its input is not delivered. Running means its terminal is open in this window, or it has received a prompt in another window; an agent with no skill that was opened in another window and never prompted is not detected. Not for the Workbench.",
+        "Start agents of an existing Agent\"R\"Us initiative, each in its own terminal: a new conversation, or the agent's earlier one resumed. An agent can be given an input: it is written to BRIEF-<role>.md in the initiative's docs folder, and the agent's first message points at that file. Returns one result per agent; an agent that is already running gets an error and its input is not delivered. Running means its terminal is open in this window, or it has received a prompt in another window; an agent with no skill that was opened in another window and never prompted is not detected, and neither is any Codex agent in another window. Not for the Workbench.",
       inputSchema: {
         initiative: z.string().describe("The initiative's name, exactly as list_initiatives returns it."),
         agents: z

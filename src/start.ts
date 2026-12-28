@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { AgentStart, AgentStarted } from "./mcp";
-import { Agent, Initiative } from "./model";
+import { Agent, cliOf, Initiative } from "./model";
+import { message } from "./util";
 
 export interface StartDeps {
   initiatives: Initiative[];
@@ -37,15 +38,23 @@ export async function startAgents(
       status: "error",
       error: `"${role}" is already running; its input was not delivered.`,
     };
-    // A crashed session leaves its status file behind and blocks the agent
-    // here until the file is cleared; accepted over launching a duplicate.
-    if (deps.isTerminalOpen(initiative, agent) || existsSync(deps.statusPath(initiative, agent))) {
+    // The status file also catches an agent running in another window. Only for
+    // Claude: Codex leaves the file behind whenever its terminal closes. A
+    // crashed Claude session does too, and blocks the agent here until the file
+    // is cleared; accepted over launching a duplicate.
+    const runningElsewhere =
+      cliOf(agent.model) === "claude" && existsSync(deps.statusPath(initiative, agent));
+    if (deps.isTerminalOpen(initiative, agent) || runningElsewhere) {
       results.push(running);
       continue;
     }
     const brief = input ? await deps.writeBrief(initiative, role, input) : undefined;
-    const status = await deps.launch(initiative, agent, brief);
-    results.push(status ? { role, status, brief } : running);
+    try {
+      const status = await deps.launch(initiative, agent, brief);
+      results.push(status ? { role, status, brief } : running);
+    } catch (error) {
+      results.push({ role, status: "error", error: message(error) });
+    }
   }
   return results;
 }

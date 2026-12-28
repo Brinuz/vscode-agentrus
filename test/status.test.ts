@@ -1,7 +1,7 @@
 import { statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { transcriptActivity } from "../src/status";
+import { hookActivity, transcriptActivity } from "../src/status";
 import { tempDir } from "./helpers";
 
 const NOW = Date.parse("2026-12-02T12:00:00Z");
@@ -79,5 +79,18 @@ describe("transcriptActivity", () => {
   it("takes a user record with plain-string content as a prompt", async () => {
     const file = transcript({ type: "user", timestamp: ago(SECOND), message: { content: "hello" } });
     expect(await transcriptActivity(file, NOW)).toBe("working");
+  });
+});
+
+describe("hookActivity", () => {
+  it.each([
+    ["UserPromptSubmit", "working"],
+    ["PreToolUse", "working"],
+    ["PostToolUse", "working"],
+    ["PermissionRequest", "needs-you"],
+    ["Interrupt", "idle"],
+    ["Stop", "idle"],
+  ] as const)("reads Codex's %s as %s", (event, activity) => {
+    expect(hookActivity({ event })).toBe(activity);
   });
 });

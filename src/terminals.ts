@@ -8,6 +8,7 @@ export interface TerminalSpec {
   icon: string;
   /** Sent once, when the terminal is created. Shells pass nothing. */
   command?: string;
+  env?: Record<string, string>;
 }
 
 /**
@@ -63,6 +64,7 @@ export class Terminals implements vscode.Disposable {
     const terminal = vscode.window.createTerminal({
       name: spec.name,
       cwd: initiative.worktreePath,
+      env: spec.env,
       iconPath: new vscode.ThemeIcon(spec.icon),
       location: location(),
     });

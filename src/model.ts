@@ -1,3 +1,13 @@
+/** Offered in the pickers. Settings can name any other model. */
+export const KNOWN_MODELS = ["fable", "opus", "sonnet", "haiku", "astra", "sol"];
+
+const CODEX_ALIASES = ["astra", "sol"];
+
+/** The CLI a model runs in. */
+export function cliOf(model: string): "claude" | "codex" {
+  return CODEX_ALIASES.includes(model) || model.startsWith("gpt-") ? "codex" : "claude";
+}
+
 /** Agents minted for every new initiative, in tree order. */
 export const DEFAULT_AGENTS: readonly Role[] = ["orchestrator", "architect", "dev", "reviewer", "qa", "generic"];
 
@@ -11,7 +21,7 @@ export type Role = string;
 
 export interface Agent {
   role: Role;
-  /** Model alias passed to `claude --model`, e.g. "fable" or "opus". */
+  /** Model alias, e.g. "opus" or "sol". It also decides which CLI the agent runs in: see `cliOf`. */
   model: string;
   /**
    * Skill invoked as the first message of every launch, e.g. "architect".

@@ -1,5 +1,5 @@
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import * as vscode from "vscode";
 import { Agent, Initiative } from "./model";
 import { shellQuote, slugify } from "./util";
@@ -15,6 +15,9 @@ import { shellQuote, slugify } from "./util";
  * because none of them alone covers every tool call — a refused tool fires
  * only `PreToolUse`, and a failing one fires `PostToolUseFailure` *instead of*
  * `PostToolUse`, not alongside it.
+ *
+ * `PermissionRequest` and `Interrupt` come from Codex, which has neither
+ * `Notification` nor `PostToolUseFailure`.
  */
 export type HookEvent =
   | "UserPromptSubmit"
@@ -22,6 +25,8 @@ export type HookEvent =
   | "PostToolUse"
   | "PostToolUseFailure"
   | "Notification"
+  | "PermissionRequest"
+  | "Interrupt"
   | "Stop"
   | "SessionEnd";
 
@@ -31,6 +36,8 @@ const EVENTS: HookEvent[] = [
   "PostToolUse",
   "PostToolUseFailure",
   "Notification",
+  "PermissionRequest",
+  "Interrupt",
   "Stop",
   "SessionEnd",
 ];
@@ -186,6 +193,14 @@ function payloadMessage(json: string): string | undefined {
   }
 }
 
+/** Temp files included: a hook killed before its `mv` leaves one behind. */
+export async function removeStatus(path: string): Promise<void> {
+  await rm(path, { force: true });
+  const names = await readdir(dirname(path)).catch(() => []);
+  const temps = names.filter((name) => name.startsWith(`${basename(path)}.`) && name.endsWith(".tmp"));
+  await Promise.all(temps.map((name) => rm(join(dirname(path), name), { force: true })));
+}
+
 /** Drop an agent's files when it is removed, so nothing is orphaned. */
 export async function removeHookFiles(
   context: vscode.ExtensionContext,
@@ -194,7 +209,7 @@ export async function removeHookFiles(
   instanceId?: string,
 ): Promise<void> {
   await rm(settingsPath(context, initiative, agent, instanceId), { force: true });
-  await rm(statusPath(context, initiative, agent, instanceId), { force: true });
+  await removeStatus(statusPath(context, initiative, agent, instanceId));
 }
 
 export async function removeInitiativeHookFiles(

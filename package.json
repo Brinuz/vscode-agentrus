@@ -1,7 +1,7 @@
 {
   "name": "agentrus",
   "displayName": "Agent\"R\"Us",
-  "description": "Organize Claude Code work into initiatives, each with its own git worktree and a pinned set of agents.",
+  "description": "Organize Claude Code and Codex work into initiatives, each with its own git worktree and a pinned set of agents.",
   "version": "0.0.6",
   "publisher": "bmonteiro",
   "private": true,
@@ -570,32 +570,32 @@
         "agentrus.models.orchestrator": {
           "type": "string",
           "default": "opus",
-          "description": "Model alias used for new orchestrator agents — the conversation you drive an initiative from."
+          "description": "Model used for new orchestrator agents — the conversation you drive an initiative from. A Claude alias such as opus, or astra, sol or a full gpt-… name for Codex."
         },
         "agentrus.models.architect": {
           "type": "string",
           "default": "opus",
-          "description": "Model alias used for new architect agents."
+          "description": "Model used for new architect agents. A Claude alias such as opus, or astra, sol or a full gpt-… name for Codex."
         },
         "agentrus.models.dev": {
           "type": "string",
           "default": "opus",
-          "description": "Model alias used for new dev agents."
+          "description": "Model used for new dev agents. A Claude alias such as opus, or astra, sol or a full gpt-… name for Codex."
         },
         "agentrus.models.reviewer": {
           "type": "string",
           "default": "opus",
-          "description": "Model alias used for new reviewer agents."
+          "description": "Model used for new reviewer agents. A Claude alias such as opus, or astra, sol or a full gpt-… name for Codex."
         },
         "agentrus.models.qa": {
           "type": "string",
           "default": "opus",
-          "description": "Model alias used for new QA agents."
+          "description": "Model used for new QA agents. A Claude alias such as opus, or astra, sol or a full gpt-… name for Codex."
         },
         "agentrus.models.generic": {
           "type": "string",
           "default": "opus",
-          "description": "Model alias used for new generic agents — the little helper for questions and odd jobs."
+          "description": "Model used for new generic agents — the little helper for questions and odd jobs. A Claude alias such as opus, or astra, sol or a full gpt-… name for Codex."
         },
         "agentrus.skills.orchestrator": {
           "type": "string",
@@ -678,6 +678,11 @@
           "type": "string",
           "default": "claude",
           "description": "Command used to launch Claude Code."
+        },
+        "agentrus.codexCommand": {
+          "type": "string",
+          "default": "codex",
+          "description": "Command used to launch Codex, for agents on a Codex model."
         }
       }
     }

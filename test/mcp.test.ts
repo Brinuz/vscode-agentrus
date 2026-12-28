@@ -163,6 +163,8 @@ describe("MCP server", () => {
       url: `http://127.0.0.1:${port}/mcp`,
       headers: { Authorization: expect.stringMatching(/^Bearer [0-9a-f-]{36}$/) },
     });
+    expect(mcp.url).toBe(config.mcpServers.agentrus.url);
+    expect(`Bearer ${mcp.token}`).toBe(config.mcpServers.agentrus.headers.Authorization);
     expect(statSync(mcp.configPath).mode & 0o777).toBe(0o600);
 
     mcp.dispose();

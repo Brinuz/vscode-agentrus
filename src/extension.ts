@@ -1,7 +1,7 @@
-import { readdir, rm, stat } from "node:fs/promises";
-import { homedir } from "node:os";
+import { rm } from "node:fs/promises";
 import { basename, isAbsolute, join } from "node:path";
 import * as vscode from "vscode";
+import { cliFor } from "./cli";
 import {
   Created,
   createFromPlan,
@@ -31,7 +31,6 @@ import {
   writeBrief,
 } from "./docs";
 import {
-  ensureHookSettings,
   ensureStatusDir,
   removeHookFiles,
   removeInitiativeHookFiles,
@@ -52,15 +51,17 @@ import {
   AGENT_ICONS,
   agentIcon,
   agentKey,
+  cliOf,
   Doc,
   Initiative,
+  KNOWN_MODELS,
   Shell,
   shellKey,
 } from "./model";
 import { Instance, Instances, newInstance } from "./instances";
 import { InitiativeSummary, WorkbenchMcp } from "./mcp";
 import { deleteDetached, Detached, detachWorktree } from "./removal";
-import { deleteSessions, launchCommand, sessionExists, sessionName } from "./sessions";
+import { sessionName } from "./sessions";
 import { Payload } from "./snapshot";
 import { startAgents } from "./start";
 import { ActivityMonitor } from "./status";
@@ -68,8 +69,6 @@ import { defaultShells, Store } from "./store";
 import { Terminals } from "./terminals";
 import { message, slugify } from "./util";
 import { InitiativesViewProvider } from "./view";
-
-const KNOWN_MODELS = ["fable", "opus", "sonnet", "haiku"];
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
   const root = await findRepoRoot();
@@ -339,7 +338,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     // when the answer is "none", so it is never asked twice.
     if (!chosen.skill && !chosen.skillChosen) {
       const skill = await pickSkill(
-        initiative.worktreePath,
+        await cliFor(context, chosen.model).skills(initiative.worktreePath),
         chosen.skill ?? "",
         `Startup skill for ${chosen.role} — ${initiative.name}`,
       );
@@ -356,9 +355,16 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     // updateAgent mutates the stored agent in place, and the caller holds that
     // same object — but read it back rather than rely on that.
     const agent = store.find(initiative.id)?.agents.find((a) => a.role === chosen.role) ?? chosen;
-    await launchAgent(initiative, agent);
+    try {
+      await launchAgent(initiative, agent);
+    } catch (error) {
+      vscode.window.showErrorMessage(`Could not start ${agent.role}: ${message(error)}`);
+    }
     return true;
   };
+
+  /** Agents whose launch is being prepared, so a second click does not start a second session. */
+  const launching = new Set<string>();
 
   /**
    * Never asks for a skill: an agent without one launches without one.
@@ -369,9 +375,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     agent: Agent,
     briefPath?: string,
   ): Promise<"created" | "resumed" | undefined> => {
-    const claudeCommand = vscode.workspace
-      .getConfiguration("agentrus")
-      .get<string>("claudeCommand", "claude");
+    const cli = cliFor(context, agent.model);
 
     // Claude refuses to --add-dir a directory that does not exist yet.
     const docs = await ensureDocsDir(context, initiative);
@@ -379,53 +383,55 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     // Never resumed: every click is a new conversation under a new name.
     if (initiative.base) {
       const instance = newInstance(initiative, agent);
-      const instanceSettings = await ensureHookSettings(context, initiative, agent, instance.id);
+      const { command, env } = await cli.prepare({
+        initiative,
+        agent,
+        session: instance.sessionName,
+        docsDir: docs,
+        instanceId: instance.id,
+        mcp,
+      });
       instances.add(instance);
       terminals.open(initiative, {
         key: instance.key,
         name: instance.sessionName,
         icon: agentIcon(agent),
-        command: launchCommand(
-          claudeCommand,
-          instance.sessionName,
-          agent,
-          false,
-          docs,
-          instanceSettings,
-          { mcpConfig: mcp?.configPath },
-        ),
+        command,
+        env,
       });
       return "created";
     }
 
-    // Rewritten on every launch, so an agent whose conversation predates the
-    // status hooks starts reporting as soon as it is next opened.
-    const settings = await ensureHookSettings(context, initiative, agent);
-
-    // Disk is the source of truth for create-vs-resume: resuming a name with
-    // no session behind it opens claude's picker and eats any queued prompt,
-    // so the `started` flag alone (stale after a terminal closed before its
-    // first message) is not enough to decide.
-    const name = sessionName(initiative, agent);
-    const started = agent.started ?? false;
-    const resume = (await sessionExists(initiative.worktreePath, name)) ?? started;
-
-    const created = terminals.open(initiative, {
-      key: agentKey(agent),
-      name,
-      icon: agentIcon(agent),
-      command: launchCommand(claudeCommand, name, agent, resume, docs, settings, { briefPath }),
-    });
-    if (!created) {
+    const key = agentKey(agent);
+    if (terminals.isRunning(initiative, key)) {
+      terminals.show(initiative, key);
       return undefined;
     }
-
-    // The conversation exists the moment we launch: from here on we resume it.
-    if (!started) {
-      await store.updateAgent(initiative.id, agent.role, { started: true });
-      view.refresh();
+    const id = `${initiative.id}:${key}`;
+    if (launching.has(id)) {
+      return undefined;
     }
-    return resume ? "resumed" : "created";
+    launching.add(id);
+    try {
+      const name = sessionName(initiative, agent);
+      const { command, env, resumed } = await cli.prepare({
+        initiative,
+        agent,
+        session: name,
+        docsDir: docs,
+        briefPath,
+      });
+      terminals.open(initiative, { key, name, icon: agentIcon(agent), command, env });
+
+      // The conversation exists the moment we launch: from here on we resume it.
+      if (!agent.started) {
+        await store.updateAgent(initiative.id, agent.role, { started: true });
+        view.refresh();
+      }
+      return resumed ? "resumed" : "created";
+    } finally {
+      launching.delete(id);
+    }
   };
 
   /** Runs one of a hub's rows on whatever the hub was opened on. */
@@ -597,22 +603,34 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       }
       const { initiative, agent } = found;
       const picked = await vscode.window.showQuickPick(
-        KNOWN_MODELS.map((model) => ({
-          label: model,
-          description: model === agent.model ? "current" : undefined,
-        })),
+        KNOWN_MODELS.map((model) => modelRow(model, model === agent.model ? "current" : undefined)),
         { title: `Model for ${agent.role} — ${initiative.name}` },
       );
       if (!picked || picked.label === agent.model) {
         return;
       }
-      await store.updateAgent(initiative.id, agent.role, { model: picked.label });
+      // Each CLI keeps its own conversation, so `started` is only known for the one left behind.
+      const from = cliOf(agent.model);
+      const switched = cliOf(picked.label) !== from;
+      const hadConversation = agent.started;
+      await store.updateAgent(initiative.id, agent.role, {
+        model: picked.label,
+        ...(switched ? { started: false } : {}),
+      });
       view.refresh();
 
+      const notes: string[] = [];
       if (terminals.isRunning(initiative, agentKey(agent))) {
-        vscode.window.showInformationMessage(
+        notes.push(
           `${agent.role} will use ${picked.label} next time its terminal starts. Close the running terminal to switch now.`,
         );
+      }
+      if (switched && hadConversation && !initiative.base) {
+        const kept = from === "codex" ? "Codex" : "Claude";
+        notes.push(`Its ${kept} conversation is kept, and resumes if you switch ${agent.role} back.`);
+      }
+      if (notes.length > 0) {
+        vscode.window.showInformationMessage(notes.join(" "));
       }
     }),
 
@@ -624,7 +642,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       const { initiative, agent } = found;
       const current = agent.skill ?? "";
       const skill = await pickSkill(
-        initiative.worktreePath,
+        await cliFor(context, agent.model).skills(initiative.worktreePath),
         current,
         `Startup skill for ${agent.role} — ${initiative.name}`,
       );
@@ -643,7 +661,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
       if (terminals.isRunning(initiative, agentKey(agent))) {
         vscode.window.showInformationMessage(
-          `${agent.role} will ${skill ? `load /${skill}` : "load no skill"} next time its terminal starts. Close the running terminal to switch now.`,
+          `${agent.role} will ${skill ? `load ${skill}` : "load no skill"} next time its terminal starts. Close the running terminal to switch now.`,
         );
       }
     }),
@@ -651,7 +669,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.commands.registerCommand("agentrus.addAgent", async (payload: Payload) => {
       const initiative = initiativeOf(payload);
       if (initiative) {
-        await addAgent(initiative, store, view);
+        await addAgent(context, initiative, store, view);
       }
     }),
 
@@ -700,7 +718,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         {
           modal: true,
           detail:
-            "The current conversation's transcript is deleted from disk; the next launch starts a brand new conversation under the same name.",
+            cliOf(agent.model) === "codex"
+              ? "The current Codex conversation is deleted; the next launch starts a brand new one under the same name. A Claude conversation this agent had is kept."
+              : "The current conversation's transcript is deleted from disk; the next launch starts a brand new conversation under the same name.",
         },
         "Delete and start fresh",
       );
@@ -708,11 +728,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         return;
       }
       terminals.disposeKey(initiative, agentKey(agent));
-      // Give a just-killed claude a beat to finish writing before its
+      // Give a just-killed agent a beat to finish writing before its
       // transcript is deleted, so a dying flush cannot resurrect the session.
       await new Promise((resolve) => setTimeout(resolve, 500));
       try {
-        await deleteSessions(initiative.worktreePath, sessionName(initiative, agent));
+        await cliFor(context, agent.model).deleteSessions(
+          initiative.worktreePath,
+          sessionName(initiative, agent),
+        );
       } catch (error) {
         vscode.window.showErrorMessage(`Could not delete the conversation: ${message(error)}`);
         return;
@@ -1124,17 +1147,21 @@ function nextShellName(initiative: Initiative): string {
   }
 }
 
+function modelRow(model: string, note: string | undefined): vscode.QuickPickItem {
+  const cli = cliOf(model) === "codex" ? "Codex" : undefined;
+  return { label: model, description: [cli, note].filter(Boolean).join(" · ") };
+}
+
 /**
  * The skill picker, shared by the launch prompt and the change command.
  * Returns undefined when dismissed and "" for an explicit "no skill" — the
  * caller has to tell those apart to decide whether the question was answered.
  */
 async function pickSkill(
-  worktreePath: string,
+  found: string[],
   current: string,
   title: string,
 ): Promise<string | undefined> {
-  const found = await availableSkills(worktreePath);
   const picked = await vscode.window.showQuickPick(
     [
       { label: "$(close) No skill", id: "none" as const },
@@ -1169,10 +1196,15 @@ async function pickSkill(
   if (entered === undefined) {
     return undefined;
   }
-  return entered.trim().replace(/^\/+/, "");
+  return entered.trim().replace(/^[/$]+/, "");
 }
 
-async function addAgent(initiative: Initiative, store: Store, view: InitiativesViewProvider): Promise<void> {
+async function addAgent(
+  context: vscode.ExtensionContext,
+  initiative: Initiative,
+  store: Store,
+  view: InitiativesViewProvider,
+): Promise<void> {
   const taken = new Set(initiative.agents.map((agent) => agent.role));
 
   const role = await vscode.window.showInputBox({
@@ -1206,17 +1238,15 @@ async function addAgent(initiative: Initiative, store: Store, view: InitiativesV
   }
 
   const model = await vscode.window.showQuickPick(
-    KNOWN_MODELS.map((known) => ({
-      label: known,
-      description: known === "opus" ? "default" : undefined,
-    })),
+    KNOWN_MODELS.map((known) => modelRow(known, known === "opus" ? "default" : undefined)),
     { title: `Model for ${name}` },
   );
   if (!model) {
     return;
   }
 
-  const skill = await pickSkill(initiative.worktreePath, "", `Startup skill for ${name}`);
+  const skills = await cliFor(context, model.label).skills(initiative.worktreePath);
+  const skill = await pickSkill(skills, "", `Startup skill for ${name}`);
   if (skill === undefined) {
     return;
   }
@@ -1950,32 +1980,4 @@ async function disposeDocs(
   } catch (error) {
     vscode.window.showErrorMessage(`Could not dispose of the docs at ${dir}: ${message(error)}`);
   }
-}
-
-/**
- * Skills claude can actually invoke here: the user's own and the repo's.
- * Plugin-provided skills are not enumerated; those can still be typed in.
- */
-async function availableSkills(worktreePath: string): Promise<string[]> {
-  const names = new Set<string>();
-  for (const dir of [
-    join(homedir(), ".claude", "skills"),
-    join(worktreePath, ".claude", "skills"),
-  ]) {
-    let entries: string[];
-    try {
-      entries = await readdir(dir);
-    } catch {
-      continue;
-    }
-    for (const entry of entries) {
-      try {
-        await stat(join(dir, entry, "SKILL.md"));
-        names.add(entry);
-      } catch {
-        // Not a skill folder.
-      }
-    }
-  }
-  return [...names].sort();
 }

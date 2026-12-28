@@ -56,7 +56,14 @@ export const Uri = {
   file: (fsPath: string) => ({ fsPath, scheme: "file", path: fsPath }),
 };
 
+export const TerminalLocation = { Panel: 1, Editor: 2 };
+
+export class ThemeIcon {
+  constructor(readonly id: string) {}
+}
+
 export const window = {
+  createTerminal: (options: object) => ({ ...options, sendText() {}, show() {}, dispose() {} }),
   onDidCloseTerminal: () => new Disposable(() => {}),
   showInformationMessage: async () => undefined,
   showWarningMessage: async () => undefined,

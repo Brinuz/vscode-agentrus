@@ -2,7 +2,7 @@ import { open, stat } from "node:fs/promises";
 import * as vscode from "vscode";
 import { HookStatus, readStatus, statusPath } from "./hooks";
 import { Instance, Instances } from "./instances";
-import { Agent, agentKey, Initiative } from "./model";
+import { Agent, agentKey, cliOf, Initiative } from "./model";
 import { namedTranscripts, sessionName } from "./sessions";
 import { Store } from "./store";
 import { Terminals } from "./terminals";
@@ -175,7 +175,7 @@ async function newestOf(files: string[]): Promise<string | undefined> {
  * so there is normally nothing left to interpret, and a conversation that is
  * over has no activity to report.
  */
-function hookActivity(status: HookStatus): Activity | undefined {
+export function hookActivity(status: HookStatus): Activity | undefined {
   switch (status.event) {
     case "UserPromptSubmit":
       return "working";
@@ -187,6 +187,10 @@ function hookActivity(status: HookStatus): Activity | undefined {
     case "PostToolUse":
     case "PostToolUseFailure":
       return "working";
+    case "PermissionRequest":
+      return "needs-you";
+    // An interrupted Codex turn fires this and no Stop.
+    case "Interrupt":
     case "Stop":
       return "idle";
     case "Notification":
@@ -286,7 +290,7 @@ export class ActivityMonitor implements vscode.Disposable {
           status: statusPath(this.context, initiative, agent),
           worktreePath: initiative.worktreePath,
           sessionName: sessionName(initiative, agent),
-          running: this.terminals.isRunning(initiative, agentKey(agent)),
+          polled: cliOf(agent.model) === "claude" && this.terminals.isRunning(initiative, agentKey(agent)),
         });
       }
     }
@@ -295,12 +299,13 @@ export class ActivityMonitor implements vscode.Disposable {
       if (!initiative) {
         continue;
       }
+      const model = initiative.agents.find((agent) => agent.role === instance.role)?.model ?? "";
       list.push({
         key: `${initiative.id}:${instance.key}`,
         status: statusPath(this.context, initiative, instance, instance.id),
         worktreePath: initiative.worktreePath,
         sessionName: instance.sessionName,
-        running: this.terminals.isRunning(initiative, instance.key),
+        polled: cliOf(model) === "claude" && this.terminals.isRunning(initiative, instance.key),
       });
     }
     return list;
@@ -351,7 +356,7 @@ export class ActivityMonitor implements vscode.Disposable {
   }
 
   private hasLiveAgent(): boolean {
-    return this.watched().some((target) => target.running);
+    return this.watched().some((target) => target.polled);
   }
 
   private stop(): void {
@@ -395,7 +400,7 @@ export class ActivityMonitor implements vscode.Disposable {
     try {
       const live = new Map<string, Activity>();
       for (const target of this.watched()) {
-        if (!target.running) {
+        if (!target.polled) {
           continue;
         }
         // Hooks already answer for this one, and better. Reading its
@@ -435,7 +440,8 @@ interface Watched {
   status: string;
   worktreePath: string;
   sessionName: string;
-  running: boolean;
+  /** Open, and in a CLI whose transcripts we can read. Codex agents only have their hooks. */
+  polled: boolean;
 }
 
 function sameVerdicts(a: Map<string, Activity>, b: Map<string, Activity>): boolean {

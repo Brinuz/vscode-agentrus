@@ -20,6 +20,18 @@ export function sessionName(initiative: Initiative, agent: Agent): string {
   return `${initiative.name}-${agent.role}${suffix}`;
 }
 
+/** An agent's first message. `invocation` is how its CLI starts the agent's skill, if it has one. */
+export function startupPrompt(
+  invocation: string | undefined,
+  docsDir: string,
+  briefPath: string | undefined,
+): string | undefined {
+  if (invocation) {
+    return `${invocation} docs-dir: ${docsDir}${briefPath ? ` brief: ${briefPath}` : ""}`;
+  }
+  return briefPath ? `Read your brief: ${briefPath}` : undefined;
+}
+
 /**
  * Whether to resume is decided by `sessionExists` — claude has no list
  * command, but the transcripts on disk know.
@@ -52,13 +64,8 @@ export function launchCommand(
   //
   // The "--" is load-bearing: --add-dir is variadic and would otherwise
   // swallow the prompt as just another directory, silently.
-  let prompt = "";
-  if (agent.skill) {
-    const brief = briefPath ? ` brief: ${briefPath}` : "";
-    prompt = ` -- ${quote(`/${agent.skill} docs-dir: ${docsDir}${brief}`)}`;
-  } else if (briefPath) {
-    prompt = ` -- ${quote(`Read your brief: ${briefPath}`)}`;
-  }
+  const message = startupPrompt(agent.skill && `/${agent.skill}`, docsDir, briefPath);
+  const prompt = message ? ` -- ${quote(message)}` : "";
   if (!resume) {
     return `${claudeCommand} --name ${name} ${flags}${prompt}`;
   }

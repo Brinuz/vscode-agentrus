@@ -71,6 +71,20 @@ describe("startAgents", () => {
     expect(deps.launch).not.toHaveBeenCalled();
   });
 
+  it("launches a Codex agent whose status file was left behind, but not one whose terminal is open", async () => {
+    const codex = { role: "dev", model: "sol" };
+    const isTerminalOpen = vi.fn(() => false);
+    const deps = setup({ initiatives: [initiative("Auth", { agents: [codex] })], isTerminalOpen });
+    writeFileSync(deps.statusPath(deps.initiatives[0], codex), "Stop\n{}");
+    expect(await startAgents(deps, "Auth", [{ role: "dev" }])).toEqual([{ role: "dev", status: "created" }]);
+
+    isTerminalOpen.mockReturnValue(true);
+    expect(await startAgents(deps, "Auth", [{ role: "dev" }])).toEqual([
+      { role: "dev", status: "error", error: '"dev" is already running; its input was not delivered.' },
+    ]);
+    expect(deps.launch).toHaveBeenCalledTimes(1);
+  });
+
   it("writes a brief only for a non-empty input and launches with its path", async () => {
     const deps = setup();
     const results = await startAgents(deps, "Auth", [
@@ -98,6 +112,31 @@ describe("startAgents", () => {
     const deps = setup({ launch: vi.fn(async () => undefined) });
     expect(await startAgents(deps, "Auth", [{ role: "generic" }])).toEqual([
       { role: "generic", status: "error", error: '"generic" is already running; its input was not delivered.' },
+    ]);
+  });
+
+  it("reports an agent that failed to launch, e.g. on a missing Codex, and still launches the others", async () => {
+    const codex = { role: "dev", model: "sol", skill: "dev" };
+    const deps = setup({
+      initiatives: [initiative("Auth", { agents: [codex, { role: "generic", model: "opus" }] })],
+      launch: vi.fn(async (_: Initiative, agent: Agent) => {
+        if (agent.role === "dev") {
+          throw new Error("Codex could not list its models: codex: command not found");
+        }
+        return "created" as const;
+      }),
+    });
+    expect(await startAgents(deps, "Auth", [{ role: "dev" }, { role: "generic" }])).toEqual([
+      { role: "dev", status: "error", error: "Codex could not list its models: codex: command not found" },
+      { role: "generic", status: "created" },
+    ]);
+  });
+
+  it("launches a Codex agent with its brief like any other", async () => {
+    const codex = { role: "dev", model: "sol", skill: "dev" };
+    const deps = setup({ initiatives: [initiative("Auth", { agents: [codex] })] });
+    expect(await startAgents(deps, "Auth", [{ role: "dev", input: "hello" }])).toEqual([
+      { role: "dev", status: "created", brief: "/docs/BRIEF-dev.md" },
     ]);
   });
 });

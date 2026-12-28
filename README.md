@@ -1,6 +1,6 @@
 # Agent"R"Us
 
-A VS Code sidebar for running several Claude Code agents across several pieces of work without losing track of them.
+A VS Code sidebar for running several Claude Code and Codex agents across several pieces of work without losing track of them.
 
 <img src="docs/images/promo.gif" alt="A 30-second walkthrough of the Agent&quot;R&quot;Us sidebar in VS Code: creating a &quot;Billing migration&quot; initiative in a new git worktree, opening its architect and then all six agents as their status chips change to working, idle and needs you while docs and a dev server shell appear, then a Workbench architect session creating an &quot;Auth revamp&quot; initiative and briefing its architect through the agentrus MCP tools" width="800">
 
@@ -10,7 +10,7 @@ A VS Code sidebar for running several Claude Code agents across several pieces o
 
 An **initiative** is a unit of work ("Auth revamp", "Billing migration"). Each one has:
 
-- **Agents**: Claude sessions, each with a model and an optional startup skill.
+- **Agents**: Claude or Codex sessions, each with a model and an optional startup skill.
 - **Docs**: notes for the initiative, kept outside the repo.
 - **Shells**: plain terminals in the initiative's directory.
 
@@ -40,7 +40,7 @@ Every repo has a **Workbench**, pinned above the initiatives. It has agents, doc
 - Workbench agents launch with an `agentrus` MCP server, served by this window on `127.0.0.1` behind a per-window token:
   - `list_initiatives`: name, branch, directory and docs folder of every initiative.
   - `create_initiative`: `name`, `where` (`repo`, `worktree` or `existing`), and optional `branch`, `baseRef`, `directory`. Same defaults and checks as **`+`**, without the questions; a directory inside the repo is refused. The new initiative appears in this window's sidebar straight away, and in other windows once they are reloaded.
-  - `start_agents`: `initiative` (a name from `list_initiatives`) and `agents: [{role, input?}]`. Each agent's `input` becomes `BRIEF-<role>.md` in the docs folder, and the agent's first message points at it. Returns one result per agent; an agent that is already running gets an error and its input is not delivered. In another window, an agent counts as running only once it has received a prompt. Refuses the Workbench.
+  - `start_agents`: `initiative` (a name from `list_initiatives`) and `agents: [{role, input?}]`. Each agent's `input` becomes `BRIEF-<role>.md` in the docs folder, and the agent's first message points at it. Returns one result per agent; an agent that is already running gets an error and its input is not delivered. In another window, a Claude agent counts as running only once it has received a prompt, and a Codex agent never does. Refuses the Workbench.
 
 ## Agents
 
@@ -58,6 +58,7 @@ Every initiative starts with six agents, all on `opus` by default:
 - The six defaults can't be removed. **Add agent** adds more, and only those can be removed.
 - An initiative created before a default existed gets it on the next load.
 - Clicking an agent opens its terminal and resumes its conversation where you left off.
+- The model decides the CLI: `astra`, `sol` and full `gpt-…` names run in [Codex](#codex), everything else in Claude Code.
 
 ### Status
 
@@ -70,25 +71,50 @@ While an agent's terminal is open, its card shows a status chip:
 | green · `idle` | Finished, nothing pending |
 | green · `live` | Terminal open, nothing reported yet |
 
-- Status comes from Claude hooks, via a per-agent `--settings` file. Your `~/.claude/settings.json` is never touched.
+- Status comes from hooks. Claude gets them in a per-agent `--settings` file, and your `~/.claude/settings.json` is never touched. Codex gets them in [a profile](#codex).
 - Approving a permission prompt fires no hook, so `needs you` clears on the next tool activity. A long tool run right after approval stays on `needs you` until it finishes.
-- Agents without hook state (older conversations) fall back to reading the transcript, every `agentrus.activityPollSeconds`.
+- Claude agents without hook state (older conversations) fall back to reading the transcript, every `agentrus.activityPollSeconds`.
 - Only terminals open in this window are tracked.
 
 ### Startup skills
 
-- A startup skill is a Claude Code skill from `~/.claude/skills/` or the repo's `.claude/skills/`.
-- Every launch, first start and resume alike, sends `/<skill> docs-dir: <the initiative's docs folder>` as the first message, so the skill can write into the initiative's docs.
+- A startup skill comes from `~/.claude/skills/` or the repo's `.claude/skills/`. Codex agents can also use `~/.agents/skills/` and the repo's `.agents/skills/`.
+- Every launch, first start and resume alike, sends `/<skill> docs-dir: <the initiative's docs folder>` (`$<skill>` in Codex) as the first message, so the skill can write into the initiative's docs.
 - An agent with no skill is asked once on first launch. "No skill" is remembered.
 - Set `agentrus.skills.<agent>` to skip the question for new agents.
 
 ### Sessions
 
 - Each conversation is named `{initiative}-{agent}`, e.g. `Auth revamp-architect`. The same name shows in the sidebar, the terminal tab and Claude's `/resume` picker.
-- Whether a click starts or resumes a conversation is decided from Claude's transcripts on disk.
-- Changing an agent's model keeps its conversation.
-- **Start Fresh Session** deletes the transcript, so the agent starts over under the same name.
+- Whether a click starts or resumes a conversation is decided from Claude's transcripts on disk, or by looking the name up in Codex.
+- Changing an agent's model keeps its conversation, unless the change is between Claude and Codex. Each keeps its own, and switching back resumes the earlier one.
+- **Start Fresh Session** deletes the conversation of the CLI the agent is on, so it starts over under the same name.
 - Initiative names must be unique. Names that differ only in punctuation count as the same.
+
+### Codex
+
+Agents on `astra` or `sol` launch Codex, on the newest model of that name. Tested with codex-cli 0.179.0.
+
+The first time, Codex asks two questions. The agent stays on `live` until both are answered:
+
+1. **Trust this folder?** Once per repository.
+2. **Hooks need review.** Once. Choose **Trust all and continue**; the hooks only record what the agent is doing.
+
+Two files are added to the Codex home (`$CODEX_HOME`, or `~/.codex`). Your `config.toml` and `default.rules` are not touched.
+
+| File | Purpose |
+| --- | --- |
+| `agentrus.config.toml` | The status hooks, as a profile only these agents launch with. Codex stores your answers to both questions in it, so it asks again if you delete the file or an extension update changes the hooks |
+| `rules/agentrus.rules` | Lets `codex queue --thread …` run without asking, so agents can message each other. **It applies to every Codex session on this machine, and runs that command outside the sandbox** |
+
+- Codex agents of the same initiative are told how to message each other. Claude and Codex agents cannot message each other, and the Workbench's do not get the instructions.
+- A message fails if the other agent has never had one, or if another repository has a Codex agent with the same session name.
+- A skill that only a `.claude/skills` folder has starts with "Read and follow `<path>/SKILL.md`", because Codex does not look there.
+- The docs folder is made writable for each launch, replacing any `sandbox_workspace_write.writable_roots` of your own in those sessions.
+- Do not put a `-p` in `agentrus.codexCommand`: it would clash with the profile above.
+- Codex may offer to update itself when an agent opens. The agent shows `live` until you answer.
+- Codex warns that it is "Running without the shared background server". That comes from using a profile and is expected.
+- An agent whose launch command would be too long for the terminal does not start, and an error says so. Use a shorter initiative name or worktree path.
 
 ## Worktrees
 
@@ -120,7 +146,7 @@ $(check) Create worktree
 
 ## Docs
 
-- Each initiative's docs live in the extension's storage, not in your repo. Agents get access through `--add-dir`.
+- Each initiative's docs live in the extension's storage, not in your repo. Agents are given access to it when they launch.
 - Every file in the folder shows up automatically, including ones agents write.
 - **Subfolders** show as collapsible rows (QA runs with screenshots and CSVs, for example). They start collapsed and remember being opened.
 - Screenshots, tables and Markdown files each get their own icon. Clicking opens the file in VS Code.
@@ -150,7 +176,7 @@ Open a git repository, then the Agent"R"Us view in the activity bar.
 | Add Agent | initiative, Agents group | A missing default, or one you name yourself |
 | Remove Agent | agent you added | Keeps the transcript, so re-adding resumes it |
 | Change Agent Model / Change Startup Skill | agent | Applies on the next launch |
-| Start Fresh Session | agent | Deletes the transcript |
+| Start Fresh Session | agent | Deletes the conversation |
 | Open Worktree in This / New Window | initiative | Conversations resume on the next click |
 | Add Doc | initiative, Docs group | New Markdown file or a link to one |
 | New Shell | initiative, Shells group | |
@@ -166,15 +192,16 @@ Open a git repository, then the Agent"R"Us view in the activity bar.
 
 | Setting | Default | |
 | --- | --- | --- |
-| `agentrus.models.<agent>` | `opus` | Model for new agents of that role |
+| `agentrus.models.<agent>` | `opus` | Model for new agents of that role; `astra`, `sol` or a `gpt-…` name runs it in Codex |
 | `agentrus.skills.<agent>` | — | Startup skill for new agents of that role |
 | `agentrus.defaultShells` | `[]` | Shells every new initiative starts with |
 | `agentrus.terminalLocation` | `panel` | `panel` or `editor` |
-| `agentrus.activityPollSeconds` | `3` | Transcript fallback interval; `0` disables |
+| `agentrus.activityPollSeconds` | `3` | Transcript fallback interval for Claude agents; `0` disables |
 | `agentrus.worktreeRoot` | `../<repo>-worktrees` | Where worktrees are created |
 | `agentrus.copyToWorktree` | `[".env"]` | Untracked files copied into new worktrees; `**/name` matches recursively |
 | `agentrus.branchPrefix` | `initiative/` | Prefix for new branches |
 | `agentrus.claudeCommand` | `claude` | Command that launches Claude Code |
+| `agentrus.codexCommand` | `codex` | Command that launches Codex |
 
 `<agent>` is one of `orchestrator`, `architect`, `dev`, `reviewer`, `qa` or `generic`. Initiatives are stored per repository on your machine, and every worktree window of that repo sees the same list.
 
